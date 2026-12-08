@@ -1,0 +1,55 @@
+# Build polyphase_notes.pdf and publish it on a GitHub release.
+# Tag push:  git tag polyphase-notes-v1 && git push origin polyphase-notes-v1
+# Manual:    Actions tab → Run workflow (uploads the PDF artifact; a release
+#             is created only when the run's ref is a polyphase-notes-v* tag).
+
+name: Release polyphase notes
+
+on:
+  push:
+    tags:
+      - "polyphase-notes-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile polyphase notes
+        uses: xu-cheng/latex-action@v4
+        with:
+          root_file: polyphase_notes.tex
+          working_directory: polyphase-filter-banks
+          # latexmk -pdf runs pdflatex and repeats until the TOC, hyperref,
+          # and cleveref labels settle. This document takes three passes.
+          # figures/ and generated/ are already committed, so there is no Python step.
+          # The image is a full TeX Live, which covers the preamble:
+          # scrartcl (koma-script), lmodern, geometry, amsmath, amssymb, amsthm,
+          # mathtools, bm, microtype, xcolor, graphicx, booktabs, enumitem,
+          # csquotes, caption, float, tcolorbox, tikz, hyperref, cleveref.
+          args: -pdf -file-line-error -halt-on-error -interaction=nonstopmode
+
+      - name: Upload PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: polyphase_notes
+          path: polyphase-filter-banks/polyphase_notes.pdf
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'polyphase-notes-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Polyphase filter bank notes ${{ github.ref_name }}
+          files: polyphase-filter-banks/polyphase_notes.pdf
+          fail_on_unmatched_files: true
+          body: |
+            Compiled lecture notes for polyphase filter banks (${{ github.ref_name }}).
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

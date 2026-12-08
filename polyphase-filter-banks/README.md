@@ -27,3 +27,6 @@ pdflatex polyphase_notes.tex; pdflatex polyphase_notes.tex; pdflatex polyphase_n
 (Or use `latexmk -pdf polyphase_notes.tex`.) TeX Live needs: koma-script (scrartcl), amsmath/amssymb/mathtools,
 tcolorbox (with the `most` library), tikz/pgf, booktabs, graphicx, hyperref, cleveref, xcolor, enumitem.
 Every number in the text comes from `generated/*_macros.tex`, so rerunning the scripts and recompiling keeps text and code in sync.
+
+Release
+Push tag `polyphase-notes-v1` (any tag matching `polyphase-notes-v*`) to build and publish. GitHub Actions compiles these notes and attaches `polyphase_notes.pdf` to a release named `Polyphase filter bank notes <tag>`. Figures and `generated/` are already in the repository, so that build does not run the Python scripts. A manual run from the Actions tab uploads the PDF as a workflow artifact, and publishes the release when the selected ref is one of those tags.
