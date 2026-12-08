@@ -1,0 +1,75 @@
+\section{Introduction and roadmap}\label{sec:intro}
+
+\subsection{What we are going to build}
+
+In communications work, a \emph{channeliser} takes one wideband received signal and splits it into $M$ narrowband signals, one per frequency slot, each brought down to baseband and decimated to a rate that matches its bandwidth. Conceptually, each channel is
+\begin{center}
+  \emph{frequency shift} $\;\longrightarrow\;$ \emph{lowpass filter} $\;\longrightarrow\;$ \emph{downsample}.
+\end{center}
+Built literally, that is $M$ separate mixers, $M$ separate filters running at the full input rate, and $M$ decimators that throw away most of what the filters just computed. The efficient version, the \emph{polyphase DFT filter bank}, does exactly the same mathematics with one bank of short filters running at the low rate and one $M$-point FFT per output sample.
+
+These notes do three things.
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=*]
+  \item \textbf{\Cref{sec:dft1d}, 1D polyphase DFT bank.} We derive the polyphase structure from scratch: polyphase decomposition of the prototype, the noble identities (with proofs), and the index manipulation that turns $M$ mixers into one IDFT. We do a complete numeric example with $M=4$ and count multiplications.
+  \item \textbf{\Cref{sec:dft2d}, 2D separable complex bank for images.} An image is a 2D signal with a 2D frequency $(\omega_1,\omega_2)$. We show that the 2D bank (shift in 2D, 2D lowpass, downsample both ways) has a 2D polyphase form with a 2D IDFT, and that, because everything separates, it is literally \enquote{run your 1D channeliser along every row, then along every column}. We run it on a test image and look at the 16 subbands.
+  \item \textbf{\Cref{sec:cmfb}, 2D cosine-modulated (real) bank.} We explain why one would want a real-valued bank, derive the cosine modulation term by term (including the $(k+\tfrac12)$, the $(L-1)/2$ and the $(-1)^k\pi/4$), prove the aliasing cancellation, specialise to the MDCT and prove perfect reconstruction, and derive the fast algorithm: polyphase/folding, then a DCT-IV, then the DCT-IV via a half-length complex FFT. Then we go to 2D.
+\end{enumerate}
+\Cref{sec:summary} collects the comparison between the two families and a formula cheat-sheet.
+
+\subsection{Notation and conventions}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{>{$}l<{$}p{11cm}}
+\toprule
+x[n] & input signal, $n\in\Z$ (in 2D: $x[n_1,n_2]$, $n_1$ = row index going down, $n_2$ = column index going right)\\
+M & number of channels \emph{and} (unless stated otherwise) the decimation factor: critical sampling\\
+h[n] & real lowpass \emph{prototype} filter, $n=0,\dots,L-1$, with $L = RM$ (pad with zeros if needed)\\
+\omega & normalised angular frequency in rad/sample; $f=\omega/2\pi$ in cycles/sample\\
+j & $\sqrt{-1}$ (engineering convention)\\
+W_M & $\e^{-j2\pi/M}$, so $W_M^{kn}=\e^{-j2\pi kn/M}$\\
+X(\e^{j\omega}) & DTFT, $\sum_n x[n]\e^{-j\omega n}$; \quad $X(z)=\sum_n x[n]z^{-n}$\\
+(\dn{M}x)[m] & $x[mM]$ \quad (downsampler / decimator, keep every $M$-th sample)\\
+(\up{M}x)[n] & $x[n/M]$ if $M\mid n$, else $0$ \quad (upsampler / expander)\\
+(a*b)[n] & linear convolution $\sum_\ell a[\ell]\,b[n-\ell]$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A word on the DFT sign convention: we write
+\begin{equation}
+  \DFT_M\{u\}[k] = \sum_{p=0}^{M-1} u[p]\,\e^{-j2\pi kp/M},\qquad
+  \IDFT_M\{U\}[p] = \frac1M\sum_{k=0}^{M-1} U[k]\,\e^{+j2\pi kp/M}.
+\end{equation}
+Both are computed with the FFT. Whether the polyphase bank ends with a DFT or an IDFT depends only on whether you number channel $k$ as the band at $+2\pi k/M$ or $-2\pi k/M$ and on how the commutator is indexed; we will be explicit every time.
+
+\subsection{Two facts we will use over and over}
+
+\paragraph{The roots-of-unity sum.} For integers $n$ and $M\ge1$,
+\begin{equation}\label{eq:rootsum}
+  \frac1M\sum_{l=0}^{M-1}\e^{j2\pi ln/M}=\begin{cases}1,& M\mid n,\\ 0,&\text{otherwise.}\end{cases}
+\end{equation}
+\emph{Proof.} If $M\mid n$ every term is $1$. Otherwise $q=\e^{j2\pi n/M}\neq1$, and the geometric series gives
+\begin{align}
+  \sum_{l=0}^{M-1}q^l &= \frac{1-q^M}{1-q}\\
+  &= \frac{1-\e^{j2\pi n}}{1-q}\cmt{(substitute $q^M$)}\\
+  &= 0\cmt{(since $\e^{j2\pi n}=1$ for integer $n$).}\qquad\square
+\end{align}
+This little identity is the whole reason decimation produces aliasing and the whole reason the DFT is invertible, so it is worth having it on one line.
+
+\paragraph{What decimation and expansion do to spectra.} Let $v[m]=x[mM]$. Then
+\begin{align}
+  V(\e^{j\omega}) &= \sum_m x[mM]\,\e^{-j\omega m}\\
+  &= \sum_n x[n]\,\underbrace{\Bigl(\frac1M\sum_{l=0}^{M-1}\e^{j2\pi ln/M}\Bigr)}_{=1 \text{ iff } M\mid n}\,\e^{-j\omega n/M}\cmt{(keep only $M\mid n$, by \eqref{eq:rootsum})}\\
+  &= \frac1M\sum_{l=0}^{M-1}\sum_n x[n]\,\e^{-j n(\omega-2\pi l)/M}\cmt{(swap sums)}\\
+  &= \frac1M\sum_{l=0}^{M-1} X\!\left(\e^{j(\omega-2\pi l)/M}\right).\label{eq:decspec}
+\end{align}
+So the spectrum is stretched by $M$ and $M-1$ shifted copies (aliases) are added in. For the expander $w=\up{M}x$ the result is simpler:
+\begin{align}
+  W(\e^{j\omega}) &= \sum_n w[n]\e^{-j\omega n} = \sum_m x[m]\,\e^{-j\omega mM} = X(\e^{j\omega M}),\label{eq:expspec}
+\end{align}
+which compresses the spectrum by $M$ and creates $M-1$ \emph{images}. In the $z$-domain these read $V(z)=\frac1M\sum_l X(z^{1/M}W_M^{l})$ and $W(z)=X(z^M)$.
+
+\begin{intuition}[decimating a baseband signal]
+If a signal is band-limited to $|\omega|<\pi/M$, the $M$ stretched copies in \eqref{eq:decspec} each occupy a width of less than $2\pi$ and do not overlap, so nothing is lost. That is exactly why a channeliser lowpasses each band to width $2\pi/M$ \emph{before} keeping one sample in $M$. All the filter-bank engineering in these notes is about what happens near the band edges, where real filters are not ideal and the copies \emph{do} overlap a little.
+\end{intuition}

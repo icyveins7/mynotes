@@ -1,0 +1,91 @@
+\documentclass[11pt,a4paper,parskip=half,toc=sectionentrywithdots]{scrartcl}
+% =====================================================================
+%  Polyphase Filter Banks: from 1D channelisers to 2D image subbands
+%  Annotated lecture notes.  Build: see README.md
+% =====================================================================
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools,bm}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs,array}
+\usepackage{enumitem}
+\usepackage{csquotes}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,decorations.pathreplacing,shapes.geometric,fit,backgrounds}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!60!black]{hyperref}
+\usepackage[nameinlink,capitalise]{cleveref}
+
+\captionsetup{font=small,labelfont=bf,margin=0.5cm}
+\setkomafont{disposition}{\normalfont\bfseries\color{blue!40!black}}
+\numberwithin{equation}{section}
+\setlength{\jot}{6pt}
+\allowdisplaybreaks
+
+% ---------- auto-generated numbers (run scripts/make_all.py) ----------
+\input{generated/ex1_macros.tex}
+\input{generated/ex2_macros.tex}
+\input{generated/ex3_macros.tex}
+\input{generated/figs_macros.tex}
+\newcommand{\val}[1]{\csname #1\endcsname}
+
+% ---------- notation ----------
+\newcommand{\e}{\mathrm{e}}
+\newcommand{\dn}[1]{\mathord{\downarrow}#1}
+\newcommand{\up}[1]{\mathord{\uparrow}#1}
+\newcommand{\DFT}{\operatorname{DFT}}
+\newcommand{\IDFT}{\operatorname{IDFT}}
+\renewcommand{\Re}{\operatorname{Re}}
+\renewcommand{\Im}{\operatorname{Im}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\note}[1]{&&\text{\small\color{black!60}(#1)}}
+\newcommand{\cmt}[1]{\quad\text{\footnotesize\color{black!60}#1}}
+
+% ---------- boxes ----------
+\tcbset{boxes/.style={enhanced,breakable,sharp corners=south,boxrule=0.6pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,before skip=10pt,after skip=10pt}}
+\newtcolorbox{intuition}[1][]{boxes,colback=blue!3,colframe=blue!45!black,title={Intuition\if\relax\detokenize{#1}\relax\else: #1\fi}}
+\newtcolorbox{example}[1][]{boxes,colback=green!3,colframe=green!35!black,title={Worked example\if\relax\detokenize{#1}\relax\else: #1\fi}}
+\newtcolorbox{remark}[1][]{boxes,colback=black!2,colframe=black!45,title={Remark\if\relax\detokenize{#1}\relax\else: #1\fi}}
+\newtcolorbox{keyresult}[1][]{boxes,colback=orange!5,colframe=orange!60!black,title={Key result\if\relax\detokenize{#1}\relax\else: #1\fi}}
+\newtcolorbox{caution}[1][]{boxes,colback=red!3,colframe=red!50!black,title={Careful\if\relax\detokenize{#1}\relax\else: #1\fi}}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[section]
+
+% ---------- tikz styles ----------
+\tikzset{
+  blk/.style={draw,thick,minimum height=7mm,minimum width=12mm,align=center,fill=white,font=\small},
+  sml/.style={draw,thick,minimum height=6mm,minimum width=8mm,align=center,fill=white,font=\small},
+  dec/.style={draw,thick,circle,inner sep=1pt,minimum size=7mm,font=\small,fill=white},
+  mix/.style={draw,thick,circle,inner sep=0pt,minimum size=5mm,fill=white},
+  sig/.style={-{Stealth[length=2mm]},thick},
+  lab/.style={font=\footnotesize,inner sep=1pt}
+}
+
+\title{Polyphase Filter Banks}
+\subtitle{From the 1D FFT channeliser to 2D complex and cosine-modulated image subbands\\[4pt]
+\normalsize Annotated lecture notes with fully worked derivations and 4-channel examples}
+\author{Prepared for Gabriel Lim}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+\noindent These notes start from the structure you already know from communications, the FFT-based polyphase channeliser, and derive it carefully from the \enquote{shift, lowpass, downsample} description. We then lift it to two dimensions to get the separable complex filter bank for images, and finally build the real-valued cosine-modulated bank (the family that contains the MDCT), including why its odd-looking phase terms are there and how it is computed with a DCT-IV and an FFT. Every example uses $M=4$ channels, and every number quoted in the text was produced by the accompanying Python scripts.
+\end{abstract}
+\tableofcontents
+\clearpage
+
+\input{sec0_intro.tex}
+\input{sec1_dft1d.tex}
+\input{sec2_dft2d.tex}
+\input{sec3_cmfb.tex}
+\input{sec4_summary.tex}
+
+\end{document}

@@ -1,0 +1,168 @@
+\subsection{Worked example: a 4-channel MDCT bank, computed both ways}\label{sec:ex3d}
+
+\paragraph{Filters.} $M=4$, $L=8$, sine window \eqref{eq:sinewin}. \Cref{tab:ex3filt} lists the window and the four analysis filters from \eqref{eq:cmfb}. Princen--Bradley, pair by pair:
+\begin{align*}
+  &\val{ExThreePB0}, && \val{ExThreePB1},\\
+  &\val{ExThreePB2}, && \val{ExThreePB3}
+\end{align*}
+(exact to $\val{ExThreePBerr}$).
+
+\begin{table}[ht]
+\centering
+\input{generated/ex3_filters.tex}
+\caption{Sine window and the four cosine-modulated analysis filters $h_k[n]$ for $M=4$, $L=8$, $\theta_k=(-1)^k\pi/4$.}
+\label{tab:ex3filt}
+\end{table}
+
+\paragraph{Input.} A real signal with one tone at the centre of channel 1 and one at the centre of channel 3 (centres $\omega_k=(k+\frac12)\pi/4$, i.e.\ $f=\tfrac1{16},\tfrac3{16},\tfrac5{16},\tfrac7{16}$):
+\begin{equation}
+  x[n]=\cos\bigl(2\pi\tfrac{3}{16}n\bigr)+0.5\cos\bigl(2\pi\tfrac{7}{16}n+0.3\bigr),\qquad n=0,\dots,31,
+\end{equation}
+and $x[n]=0$ outside. The outputs computed with the fast structure \eqref{eq:fastcmfb} are in \cref{tab:ex3out}; direct filtering with the $h_k$ of \cref{tab:ex3filt} followed by decimation agrees to $\val{ExThreeErrFast}$.
+
+\begin{table}[ht]
+\centering
+\small\setlength{\tabcolsep}{3.5pt}
+\input{generated/ex3_outputs.tex}
+\caption{Cosine-bank outputs $y_k[m]$ (fast algorithm; $m=0,1$ and $m\ge8$ are start/end transients of the 32-sample input).}
+\label{tab:ex3out}
+\end{table}
+
+\paragraph{One block in full: $m=5$.} The block is $b_5[i]=x[4\cdot5-7+i]=x[\val{ExThreeStart}+i]$, $i=0,\dots,7$, i.e.\ $x[\val{ExThreeStart}],\dots,x[\val{ExThreeEnd}]$.
+\begin{center}
+\small
+\input{generated/ex3_block.tex}
+\end{center}
+\emph{Fold} (the example in \cref{sec:fold}):
+\begin{align}
+  u_0 &= \val{ExThreeUzero},\notag\\
+  u_1 &= \val{ExThreeUone},\notag\\
+  u_2 &= \val{ExThreeUtwo},\notag\\
+  u_3 &= \val{ExThreeUthree}.\notag
+\end{align}
+\emph{DCT-IV via a 2-point FFT} (\cref{sec:dct4fft} with $M=4$, $K=2$). Packing pairs the even-indexed inputs with the reversed odd-indexed ones: $v[0]=u_0+ju_3$, $v[1]=u_2+ju_1$. The pre-twiddles are $\e^{-j\pi r/4}$, $r=0,1$, the 2-point FFT is $V[0]=\tilde v[0]+\tilde v[1]$, $V[1]=\tilde v[0]-\tilde v[1]$, and the post-twiddles are $\e^{-j\pi(k+1/4)/4}$:
+\begin{center}
+\small
+\input{generated/ex3_dct4fft.tex}
+\end{center}
+Unpacking: $X_0=\Re\,\mathcal C[0]$, $X_3=-\Im\,\mathcal C[0]$, $X_2=\Re\,\mathcal C[1]$, $X_1=-\Im\,\mathcal C[1]$. Then $y_k[5]=2s_kX_k$:
+\begin{center}
+\small
+\input{generated/ex3_fold.tex}
+\end{center}
+The FFT route matches the direct $4\times4$ DCT-IV to $\val{ExThreeErrDCTfour}$, and the result matches the naive filter bank.
+
+\paragraph{Perfect reconstruction, and what the phases do.} Running the synthesis filters \eqref{eq:cmfbsyn} on these outputs reproduces $2M\,x[n-7]=8\,x[n-7]$ to $\val{ExThreeErrPR}$. To see that the phase term really is what makes this work, we pass 400 samples of white noise through analysis and synthesis with three choices of $\theta_k$, keeping the window, and fit the best gain:
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{lcc}
+\toprule
+phases & best-fit gain & relative reconstruction error\\
+\midrule
+$\theta_k=(-1)^k\pi/4$ & $\val{ExThreeGain}$ & $\val{ExThreeRelErrGood}$\\
+$\theta_k=0$ for all $k$ & -- & $\val{ExThreeRelErrZero}$\\
+$\theta_k=+\pi/4$ for all $k$ (no alternation) & -- & $\val{ExThreeRelErrConst}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Getting $\theta_0$ right but not alternating is no better than getting everything wrong: it is the $\pi/2$ difference between neighbours that cancels the aliasing.
+
+\paragraph{Reading the outputs.} Channels 1 and 3 dominate, as they should. But two things differ from the complex example of \cref{sec:ex1d}:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{No constant envelope.} The channel-1 tone sits exactly at the channel centre, yet $y_1[m]$ cycles through $-1.055,-4.987,+1.055,+4.987$. A real output is a projection of the band onto one particular phase of a cosine, and that phase slides from block to block (here the tone advances $\tfrac3{16}\times4=\tfrac34$ of a cycle per block). In the complex bank the same tone gave a constant $|y_1|$. The magnitude of a cosine-bank coefficient is not an envelope estimate; this is the lack of \emph{shift invariance}.
+  \item \textbf{Leakage.} Channels 0 and 2 are far from zero. With $L=2M$ the filters are so short that their sidelobes are high (\cref{fig:cosbands}, middle). PR does not need good selectivity: the aliasing cancels in the time domain regardless.
+\end{itemize}
+
+\subsection{Extending to 2D}\label{sec:cmfb2d}
+
+Exactly as in \cref{sec:separable}, the 2D bank is the separable product: run the 1D cosine bank (window, fold, DCT-IV, signs) along every row, giving $M$ real intermediate images, then along every column of each. Subband $(k_1,k_2)$ is real and has the separable analysis filter $h_{k_1}[n_1]\,h_{k_2}[n_2]$. Synthesis is the same in reverse (columns, then rows), and PR in each dimension gives PR in 2D with gain $(2M)^2$ and delay $(L-1,L-1)$.
+
+\paragraph{The frequency picture: four tiles per subband.} By \eqref{eq:HkUV}, each 1D cosine filter covers $+\omega_k$ \emph{and} $-\omega_k$. Their product covers all four sign combinations
+\begin{equation}
+  (\pm\omega_{k_1},\,\pm\omega_{k_2}),
+\end{equation}
+so in the frequency plane the $M\times M$ real subbands tile $[-\pi,\pi]^2$ with $(2M)\times(2M)$ squares of side $\pi/M$, and each subband owns the four squares placed symmetrically about both axes (\cref{fig:costiling}). Compare \cref{fig:tiling2d}: the complex bank uses $M\times M$ squares of side $2\pi/M$, one per channel.
+
+\begin{figure}[ht]
+\centering
+\begin{minipage}{0.42\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/ex3_cos_tiling.pdf}
+\end{minipage}\hfill
+\begin{minipage}{0.55\linewidth}
+\caption{Spectrum of the test image (circled lines) with the $8\times8$ grid of half-band squares. Label $k_1k_2$ marks the four squares owned by real subband $(k_1,k_2)$. G2 at $\pm(\tfrac3{16},\tfrac3{16})$ and G3 at $\pm(\tfrac3{16},-\tfrac3{16})$ both land on squares labelled $11$: the cosine bank puts both diagonals in the \emph{same} subband.}
+\label{fig:costiling}
+\end{minipage}
+\end{figure}
+
+\paragraph{The example.} Same $64\times64$ image as \cref{sec:ex2d} (periodic boundaries), $M=4$, $L=8$ sine window. The fast (window, fold, DCT-IV via FFT) and direct (filter and decimate) computations agree to $\val{ExThreeTwoErrFast}$; synthesis reconstructs $(2M)^2\,x[n_1-7,n_2-7]$ to $\val{ExThreeTwoErrPR}$. With $L=2M$ and a Princen--Bradley window the MDCT is an orthogonal transform once scaled by $1/\sqrt{2M}$ per dimension, so energies add up exactly (relative Parseval error $\val{ExThreeTwoParseval}$), and \cref{tab:ex3rms} can be read as a percentage split of the image's energy.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/ex3_subbands_cos.pdf}
+\caption{The 16 real subbands of the cosine bank (signed values, common colour scale) with their share of the total energy.}
+\label{fig:ex3sub}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex3_rms2d.tex}
+\caption{Percentage of image energy in each real subband (bold: $>5\%$).}
+\label{tab:ex3rms}
+\end{table}
+
+\paragraph{What to notice.}
+\begin{itemize}[leftmargin=*]
+  \item \textbf{G2 and G3 merge.} Subband $(1,1)$ holds $\val{ExThreePct11}\%$ of the energy, and it contains both diagonal gratings; there is no way to separate them from this subband alone. In the complex bank they were in $(1,1)$ and $(1,3)$. Separable real banks are not orientation selective (this is what complex wavelets, steerable pyramids and directional banks were invented to fix).
+  \item \textbf{Ideal vs actual split.} With ideal filters, the gratings' energies $A^2/2$ would put $\val{ExThreeIdeal11}\%$ in $(1,1)$ (G2+G3), $\val{ExThreeIdeal02}\%$ in $(0,2)$ (G1) and $\val{ExThreeIdeal30}\%$ in $(3,0)$ (G4). We measure $\val{ExThreePct11}\%$, $\val{ExThreePct02}\%$ and $\val{ExThreePct30}\%$ ($\val{ExThreePctMain}\%$ in total); the rest has leaked into neighbouring subbands through the sidelobes of the 8-tap filters.
+  \item \textbf{Subbands are real and oscillate in sign}, with no constant envelope, for the reason explained in \cref{sec:ex3d}.
+\end{itemize}
+
+\subsection{Cost, data rate and trade-offs}\label{sec:cost3}
+
+\paragraph{Arithmetic.} Per block of $M$ real input samples, with prototype length $L=2qM$:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Polyphase stage:} $L$ real multiplications (each tap used once), i.e.\ $L/M$ per sample, exactly as in the DFT bank. For the MDCT ($q=1$) that is the $2M$ window multiplications, $2$ per sample; the fold costs additions only.
+  \item \textbf{Transform:} a DCT-IV, $M$ complex twiddles plus an $M/2$-point complex FFT, about $4M+M\log_2\frac M2$ real multiplications with the plain 4-multiplication complex product, so $4+\log_2\frac M2$ per sample. A real-input $M$-point FFT for the DFT bank costs about the same order ($\approx\log_2M$ per sample plus its own post-processing twiddles). Either way the cost is $L/M+O(\log M)$ per sample with constants of the same size.
+  \item \textbf{For $M=4$:} the 4-point DCT-IV via a 2-point FFT needs 3 non-trivial complex twiddles ($\e^{-j\pi/4}$ before; $\e^{-j\pi/16}$ and $\e^{-j5\pi/16}$ after), i.e.\ 12 real multiplications per block, 3 per sample; a direct $4\times4$ matrix would be 16 (4 per sample). With the window, $2+3=5$ real multiplications per input sample.
+\end{itemize}
+In 2D everything doubles (rows, then columns), but unlike the complex bank the column stage processes \emph{real} data, which is half the arithmetic of processing complex intermediate images.
+
+\paragraph{Data.} The cosine bank outputs exactly $M$ real numbers per $M$ real inputs ($M^2$ per $M\times M$ block in 2D), every one of them a real, independently quantisable coefficient. The complex bank's raw output is $M$ complex numbers, twice the data; by \cref{sec:real2d} you can get back to $M$ real numbers by keeping only half of the conjugate pairs, at the price of a mixed real/complex bookkeeping. So the data advantage is real but modest. The decisive difference is the one in \cref{sec:synth1d}: \emph{critically sampled with perfect reconstruction and overlapping, well-designed filters} is possible with cosine modulation and impossible with complex modulation.
+
+\paragraph{What you give up.}
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Phase and envelope.} A real coefficient is one projection; magnitude and phase of a band are not directly available (an MDCT/MDST pair, i.e.\ cosine and sine together, gives them back, but that is again a 2$\times$ redundant complex transform).
+  \item \textbf{Shift invariance.} Delaying the input by one sample does not just rotate the coefficients; energy moves between channels and between blocks. This makes the cosine bank awkward for detection, estimation and any processing that relies on smooth behaviour under shifts.
+  \item \textbf{Orientation (2D).} Each subband mixes $\pm$ orientations, as the example showed.
+  \item \textbf{Prototype design.} The window must satisfy PR constraints (Princen--Bradley for $L=2M$, the Koilpillai--Vaidyanathan conditions for longer $L$), so you cannot simply drop in an arbitrary lowpass design.
+\end{itemize}
+
+\begin{keyresult}[which one to use]
+\textbf{Complex (DFT) bank}: channelisation, demodulation, spectral analysis, detection, texture and orientation analysis: anything that wants envelopes, phases, or shift-robust features, usually oversampled and with no need for exact reconstruction.\\[3pt]
+\textbf{Cosine-modulated bank / MDCT}: compression and any split-modify-resynthesise pipeline that must be critically sampled and reconstruct exactly: audio codecs (MP3, AAC, Opus/CELT, Vorbis use the MDCT), lapped transforms in image coding.
+\end{keyresult}
+
+\subsection{Connection: the DCT family and implied boundary extensions}\label{sec:dctfamily}
+
+Every DFT-like transform of $N$ samples implicitly assumes something about the signal outside those samples, because its basis functions extend beyond them. \Cref{fig:ext} shows the implied extension for four transforms on the same 8 samples.
+\begin{itemize}[leftmargin=*]
+  \item \textbf{DFT:} the basis $\e^{j2\pi kn/N}$ has period $N$, so the signal is implicitly repeated with period $N$. Unless $x[N-1]\approx x[0]$, there is a jump at every block boundary, which spreads energy over all frequencies (leakage).
+  \item \textbf{DCT-I:} even symmetry about the end samples themselves, period $2N-2$. No jump.
+  \item \textbf{DCT-II} (JPEG's DCT): even symmetry about the half-sample points $n=-\tfrac12$ and $n=N-\tfrac12$, period $2N$. No jump, and better energy compaction than DCT-I for correlated data.
+  \item \textbf{DCT-IV:} even about $n=-\tfrac12$ but \emph{odd} about $n=N-\tfrac12$ (exactly \eqref{eq:phi1}--\eqref{eq:phi2}), period $4N$. There is a jump at the right end unless the signal tends to zero there.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/fig_extensions.pdf}
+\caption{Implied extensions of the same 8 samples (blue) by the DFT and three DCTs. Only the DFT and the DCT-IV create discontinuities at the block edge.}
+\label{fig:ext}
+\end{figure}
+
+This explains why the DCT-IV is fine \emph{inside} the MDCT even though, used on its own, it has a bad boundary. The DCT-IV is applied to the folded block $u$, and from \eqref{eq:fold2} its last entry is
+\begin{equation}
+  u_{M-1} = z\bigl[\tfrac M2-1\bigr]-z\bigl[\tfrac M2\bigr],
+\end{equation}
+the difference of two \emph{adjacent} windowed samples in the middle of the first half. For smooth (lowpass) input this is close to zero, which is exactly what the odd boundary of the DCT-IV wants. Its first entry, $u_0=-z[\tfrac{3M}2-1]-z[\tfrac{3M}{2}]$, sits on the even boundary, where no jump arises anyway. The folding, together with the overlap of windows, is what hides the odd boundary; the time-domain aliasing it introduces is then cancelled by the neighbouring block.
+
+Finally, the reason JPEG uses the DCT-II at all: for a first-order Markov (AR(1)) model with correlation coefficient close to $1$, which is a reasonable crude model of image rows, the DCT-II basis approaches the Karhunen--Lo\`eve (PCA) basis. So a fixed, fast transform gets close to the energy compaction of the data-adaptive optimum.

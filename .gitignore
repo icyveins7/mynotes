@@ -1,0 +1,30 @@
+# LaTeX byproducts
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.synctex(busy)
+*.fls
+*.fdb_latexmk
+*.bbl
+*.blg
+*.nav
+*.snm
+*.vrb
+*.lof
+*.lot
+*.idx
+*.ilg
+*.ind
+*.bcf
+*.run.xml
+*.xdv
+*.dvi
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Compiled notes PDF (distributed as a GitHub release asset)
+polyphase_notes.pdf

@@ -1,0 +1,76 @@
+\clearpage
+\section{Summary, comparison and cheat-sheet}\label{sec:summary}
+
+\subsection{The common skeleton}
+
+All three banks in these notes have the same three-stage fast structure, and for the same two reasons.
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{3.2cm}p{3.6cm}p{3.6cm}p{3.6cm}}
+\toprule
+ & 1D DFT bank & 2D DFT bank & cosine bank (MDCT)\\
+\midrule
+commutator & $x_p[m]=x[mM-p]$ & $x_{p_1p_2}=x[m_1M-p_1,m_2M-p_2]$ & block of $2M$ samples, hop $M$\\
+branch filters (low rate) & $e_p[r]=h[rM+p]$, $M$ branches & $e_{p_1}[r_1]e_{p_2}[r_2]$, $M^2$ branches (or rows then columns) & $(-1)^rh[2Mr+p]$, $2M$ branches; for $L=2M$ just the window, then fold\\
+shared modulation & $M$-point IFFT & $M\times M$ IFFT (or 1D IFFTs on rows, then columns) & $M$-point DCT-IV $=$ twiddles $+$ $M/2$-point FFT\\
+cost / sample & $L/M+\tfrac12\log_2M$ & $2L/M+\log_2M$ (separable) & $L/M+O(\log M)$ (real arithmetic)\\
+\bottomrule
+\end{tabular}
+\end{center}
+Reason 1: polyphase plus the noble identity means no filter output is ever computed and then thrown away. Reason 2: the channel-dependent part of every filter is a modulation that, after the polyphase split, only depends on the branch index $p$ through a fixed matrix with a fast algorithm.
+
+\subsection{Complex vs cosine at a glance}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{4.2cm}p{5.3cm}p{5.3cm}}
+\toprule
+property & complex (DFT) bank & cosine-modulated bank\\
+\midrule
+channel centres & $2\pi k/M$ on the whole circle & $\pm(k+\tfrac12)\pi/M$, sharing $[0,\pi]$\\
+channel width & $2\pi/M$ & $\pi/M$ (plus its mirror)\\
+outputs per $M$ real inputs & $M$ complex ($2M$ reals; $M$ reals if conjugate pairs dropped) & $M$ reals\\
+critically sampled PR with good filters & impossible (only block DFT; Balian--Low) & yes (TDAC/MDCT, PR cosine banks)\\
+phase / envelope & yes & no\\
+shift invariance & approximately (magnitudes) & no\\
+2D orientation selectivity & yes ($(k_1,k_2)\neq(k_1,-k_2)$) & no (4 mirror tiles per subband)\\
+fast core & FFT & DCT-IV (via half-length FFT)\\
+typical use & channelisers, spectral and texture analysis & audio/image coding, resynthesis\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Formula cheat-sheet}
+
+\begin{align*}
+  &\text{Naive 1D bank:} && y_k[m]=\sum_n x[n]\,h[mM-n]\,\e^{-j2\pi kn/M}\\
+  &\text{Polyphase:} && e_p[r]=h[rM+p],\quad x_p[m]=x[mM-p],\quad u_p=e_p*x_p\\
+  &\text{Fast form:} && y_k[m]=\sum_{p=0}^{M-1}u_p[m]\,\e^{j2\pi kp/M}=M\,\IDFT_M\{u_p[m]\}[k]\\
+  &\text{Convention change:} && \text{modulated filter} = \e^{j2\pi kmD/M}\times\text{modulated input}\quad(=1\text{ for }D=M)\\
+  &\text{2D bank:} && y_{k_1k_2}=\sum_{n_1,n_2}x\,h[m_1M-n_1]h[m_2M-n_2]\,\e^{-j2\pi(k_1n_1+k_2n_2)/M}\\
+  &\text{Real input:} && y_{\langle-k_1\rangle\langle-k_2\rangle}=\overline{y_{k_1k_2}}\\
+  &\text{Cosine bank:} && h_k[n]=2h[n]\cos\bigl(\tfrac\pi M(k+\tfrac12)(n-\tfrac{L-1}2)+(-1)^k\tfrac\pi4\bigr),\quad f_k: -(-1)^k\tfrac\pi4\\
+  &\text{Alias cancellation:} && \theta_k-\theta_{k-1}\equiv\tfrac\pi2\ (\mathrm{mod}\ \pi),\quad \cos2\theta_0=\cos2\theta_{M-1}=0\\
+  &\text{MDCT ($L=2M$):} && y_k[m]=2s_k\sum_{i=0}^{2M-1}h[i]\,x[mM-2M+1+i]\cos\bigl(\tfrac\pi M(i+\tfrac12+\tfrac M2)(k+\tfrac12)\bigr)\\
+  &\text{Fold:} && u=[-c_r-d,\;a-b_r],\qquad \mathrm{MDCT}\{z\}=\mathrm{DCT\text{-}IV}\{u\}\\
+  &\text{Princen--Bradley:} && h[n]^2+h[n+M]^2=1,\quad h[2M-1-n]=h[n]\\
+  &\text{DCT-IV via FFT:} && v[r]=u_{2r}+ju_{M-1-2r},\quad \mathcal C[k]=\e^{-j\pi(k+\frac14)/M}\,\mathrm{FFT}_{M/2}\{v[r]\e^{-j\pi r/M}\}[k],\\
+  & && X_{2k}=\Re\,\mathcal C[k],\quad X_{M-1-2k}=-\Im\,\mathcal C[k]
+\end{align*}
+
+\subsection{Where to read more}
+
+\begin{itemize}[leftmargin=*]
+  \item P.\,P.~Vaidyanathan, \emph{Multirate Systems and Filter Banks}, Prentice Hall, 1993. Ch.~4 (multirate basics, noble identities, polyphase), ch.~8 (cosine-modulated banks, pseudo-QMF and PR conditions).
+  \item R.\,E.~Crochiere and L.\,R.~Rabiner, \emph{Multirate Digital Signal Processing}, Prentice Hall, 1983. The classic treatment of polyphase DFT banks.
+  \item f.\,j.~harris, C.~Dick and M.~Rice, \enquote{Digital receivers and transmitters using polyphase filter banks for wireless communications}, \emph{IEEE Trans.\ Microwave Theory and Techniques} 51(4), 2003. The channeliser view, including oversampled variants.
+  \item H.\,S.~Malvar, \emph{Signal Processing with Lapped Transforms}, Artech House, 1992. MLT/MDCT, extended lapped transforms, fast algorithms.
+  \item J.\,P.~Princen and A.\,B.~Bradley, \enquote{Analysis/synthesis filter bank design based on time domain aliasing cancellation}, \emph{IEEE Trans.\ ASSP} 34(5), 1986.
+  \item R.\,D.~Koilpillai and P.\,P.~Vaidyanathan, \enquote{Cosine-modulated FIR filter banks satisfying perfect reconstruction}, \emph{IEEE Trans.\ Signal Processing} 40(4), 1992.
+  \item J.\,H.~Rothweiler, \enquote{Polyphase quadrature filters: a new subband coding technique}, \emph{Proc.\ ICASSP}, 1983.
+  \item I.~Daubechies, S.~Jaffard and J.-L.~Journ\'e, \enquote{A simple Wilson orthonormal basis with exponential decay}, \emph{SIAM J.\ Math.\ Anal.} 22, 1991; K.~Gr\"ochenig, \emph{Foundations of Time-Frequency Analysis}, Birkh\"auser, 2001 (Balian--Low theorem).
+  \item G.~Strang, \enquote{The discrete cosine transform}, \emph{SIAM Review} 41(1), 1999. The DCT family and boundary conditions.
+\end{itemize}
+
+\subsection*{About the numbers}
+All numerical values, tables and data figures in these notes are generated by the Python scripts shipped with the source (\texttt{scripts/}); see \texttt{README.md}. Each script checks the fast algorithm against the direct definition and writes the results into \texttt{generated/}, which the \LaTeX{} source includes.

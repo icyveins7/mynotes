@@ -1,0 +1,183 @@
+\clearpage
+\section{The cosine-modulated (real) polyphase bank}\label{sec:cmfb}
+
+\subsection{Why another bank?}
+
+The complex bank is the right tool for analysis: each channel is a complex envelope, phase is available, and nothing about it is mysterious. For coding, denoising-and-resynthesis, or any \enquote{split, modify, put back together} task we want three things at once:
+\begin{enumerate}[label=(\roman*),leftmargin=*]
+  \item \textbf{real outputs} for real input, so that every arithmetic step and every stored number is real;
+  \item \textbf{critical sampling}: exactly $M$ real outputs per $M$ real inputs, with no redundancy to code;
+  \item \textbf{perfect reconstruction with well-localised filters}, so that channels are genuinely separated in frequency and there are no blocking artifacts.
+\end{enumerate}
+\Cref{sec:synth1d} showed that the critically sampled DFT bank cannot have (iii): its PR solutions are block transforms with a rectangular window. This is a manifestation of the Balian--Low theorem, which says that a critically sampled lattice of time shifts and frequency shifts of one window $g$, $\{g(t-mT)\e^{j2\pi kt/T}\}$, cannot be a stable basis unless $g$ is poorly localised in time or in frequency.
+
+The escape, found independently in several communities (Princen and Bradley's TDAC filter banks in audio, Malvar's lapped transforms, and Wilson bases in harmonic analysis), is to replace each complex exponential with a real cosine and to give neighbouring channels phases that differ by $\pi/2$. Each real channel then contains a band at $+\omega_k$ \emph{and} its mirror at $-\omega_k$, and the alternating phases make the aliasing produced by decimation in one channel cancel the aliasing of its neighbour. The lattice is no longer a plain \enquote{shift times modulate} lattice, so Balian--Low does not apply.
+
+\subsection{Building the cosine modulation term by term}\label{sec:cosmod}
+
+We will justify every piece of
+\begin{equation}\label{eq:cmfb}
+  \boxed{\;h_k[n] = 2\,h[n]\cos\!\Bigl(\frac{\pi}{M}\bigl(k+\tfrac12\bigr)\Bigl(n-\frac{L-1}{2}\Bigr) + \theta_k\Bigr),\qquad \theta_k=(-1)^k\frac{\pi}{4},\;}
+\end{equation}
+for $k=0,\dots,M-1$, $n=0,\dots,L-1$, with a real, symmetric prototype $h[n]=h[L-1-n]$. The synthesis filters are the same with $-\theta_k$:
+\begin{equation}\label{eq:cmfbsyn}
+  f_k[n] = 2\,h[n]\cos\!\Bigl(\frac{\pi}{M}\bigl(k+\tfrac12\bigr)\Bigl(n-\frac{L-1}{2}\Bigr) - \theta_k\Bigr).
+\end{equation}
+Throughout, write $N=L-1$ and
+\begin{equation}
+  \omega_k = \frac{\pi}{M}\Bigl(k+\frac12\Bigr).
+\end{equation}
+
+\paragraph{Piece 1: a real filter has two bands, so the channels share $[0,\pi]$.} A real filter has $|H_k(\e^{-j\omega})|=|H_k(\e^{j\omega})|$: whatever it passes at $+\omega$ it also passes at $-\omega$. So $M$ real channels that partition the spectrum must split $[0,\pi]$ (not $[0,2\pi)$) into $M$ pieces, each of width
+\begin{equation}
+  \frac{\pi}{M}\quad\text{(half the width of a complex channel, $2\pi/M$)},
+\end{equation}
+and each channel also owns the mirror image of its piece on $[-\pi,0]$.
+
+\paragraph{Piece 2: the $(k+\tfrac12)$.} Channel $k$ owns $[k\pi/M,(k+1)\pi/M]$, whose centre is $(k+\tfrac12)\pi/M=\omega_k$. If we had used centres $k\pi/M$ instead, channel $0$ would be centred on $\omega=0$: its positive and negative halves would merge into a single band $[-\pi/2M,\pi/2M]$, and channel $M$ would be needed at $\pi$, again merging with its mirror. We would get $M+1$ channels of two different widths. The half-integer shift is exactly what makes all $M$ channels equal, edge-to-edge, starting at $0$ and ending at $\pi$ (\cref{fig:cosbands}, top). The prototype must therefore be a lowpass of \emph{half}-width $\pi/(2M)$, half the cutoff of the DFT-bank prototype, with its transition band ideally ending by $\pi/M$.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cos_bands.pdf}
+\caption{Top: ideal band allocation of a 4-channel cosine bank. Channel $k$ (same colour) owns $[k\pi/4,(k+1)\pi/4]$ and its mirror image (lighter). Middle: actual responses (normalised, dB) for the MDCT with the length-8 sine window used in our examples; selectivity is poor because the filters are so short. Bottom: a length-32 pseudo-QMF prototype (Kaiser-windowed sinc, cutoff tuned for power complementarity, see \cref{sec:alias}), which gives much cleaner bands.}
+\label{fig:cosbands}
+\end{figure}
+
+\paragraph{Piece 3: split the cosine into its two exponentials.} Let $\alpha_k[n]=\omega_k(n-N/2)+\theta_k$. Using $2\cos\alpha=\e^{j\alpha}+\e^{-j\alpha}$,
+\begin{align}
+  h_k[n] &= h[n]\,\e^{j\alpha_k[n]} + h[n]\,\e^{-j\alpha_k[n]}\notag\\
+  &= \underbrace{\e^{j\theta_k}\e^{-j\omega_kN/2}}_{a_k}\,h[n]\,\e^{j\omega_kn} \;+\; \underbrace{\e^{-j\theta_k}\e^{+j\omega_kN/2}}_{a_k^*}\,h[n]\,\e^{-j\omega_kn}.\cmt{(collect the $n$-independent parts)}\notag
+\end{align}
+Multiplying by $\e^{\pm j\omega_kn}$ shifts the spectrum by $\pm\omega_k$, so
+\begin{equation}\label{eq:HkUV}
+  H_k(\e^{j\omega}) = a_k\,U_k(\omega) + a_k^*\,V_k(\omega),\qquad U_k(\omega) = H(\e^{j(\omega-\omega_k)}),\quad V_k(\omega)=H(\e^{j(\omega+\omega_k)}),
+\end{equation}
+with $a_k=\e^{j\theta_k}\e^{-j\omega_kN/2}$. In words: channel $k$ is the prototype moved to $+\omega_k$ (the $U$ part) plus the prototype moved to $-\omega_k$ (the $V$ part), with conjugate complex weights. In exactly the same way, the synthesis filters are
+\begin{equation}\label{eq:FkUV}
+  F_k(\e^{j\omega}) = b_k\,U_k(\omega) + b_k^*\,V_k(\omega),\qquad b_k = \e^{-j\theta_k}\e^{-j\omega_kN/2}.
+\end{equation}
+
+\paragraph{Piece 4: the time reference $(L-1)/2$.} Because $h$ is real and symmetric, $h[n]=h[N-n]$, its response has exact linear phase. Pair the terms $n$ and $N-n$:
+\begin{align}
+  H(\e^{j\omega}) &= \sum_{n=0}^{N} h[n]\,\e^{-j\omega n}
+   = \e^{-j\omega N/2}\sum_{n=0}^{N}h[n]\,\e^{-j\omega(n-N/2)}\notag\\
+  &= \e^{-j\omega N/2}\sum_{n=0}^{N}h[n]\cos\bigl(\omega(n-N/2)\bigr)\cmt{(the sines cancel in pairs $n\leftrightarrow N-n$)}\notag\\
+  &= \e^{-j\omega N/2}\,H_R(\omega),\label{eq:linphase}
+\end{align}
+with $H_R$ real and even. Now look at what the weight $a_k$ does to the $U$ part:
+\begin{align}
+  a_k\,U_k(\omega) &= \e^{j\theta_k}\e^{-j\omega_kN/2}\cdot\e^{-j(\omega-\omega_k)N/2}H_R(\omega-\omega_k)\notag\\
+  &= \e^{j\theta_k}\;\e^{-j\omega N/2}\;H_R(\omega-\omega_k).\label{eq:aU}
+\end{align}
+The channel-dependent phase $\e^{\pm j\omega_kN/2}$ has cancelled. Every channel has the \emph{same} linear phase $\e^{-j\omega N/2}$ as the prototype, and the only thing distinguishing channels, apart from their position, is the constant $\theta_k$. That is the whole purpose of measuring time from the middle of the filter: it makes the bookkeeping in the next subsection depend only on the $\theta_k$.
+
+\paragraph{Piece 5: the phase $(-1)^k\pi/4$.} This is the aliasing-cancellation term. It needs the derivation in \cref{sec:alias}; the conclusion will be that we need
+\begin{equation}\label{eq:thetacond}
+  \theta_k-\theta_{k-1}\equiv\frac{\pi}{2}\pmod{\pi}\quad (k=1,\dots,M-1),\qquad \theta_0\equiv\frac{\pi}{4}\pmod{\frac{\pi}{2}},
+\end{equation}
+and $\theta_k=(-1)^k\pi/4$ is the simplest choice satisfying both.
+
+\subsection{Aliasing in a real bank and how the phases cancel it}\label{sec:alias}
+
+\paragraph{Input--output relation of analysis followed by synthesis.} Channel $k$ is filtered by $H_k$, decimated by $M$, expanded by $M$, filtered by $F_k$, and all channels are summed. Using \eqref{eq:decspec} and \eqref{eq:expspec}:
+\begin{align}
+  Y_k(\e^{j\omega}) &= \frac1M\sum_{l=0}^{M-1}H_k\bigl(\e^{j(\omega-2\pi l)/M}\bigr)\,X\bigl(\e^{j(\omega-2\pi l)/M}\bigr)\cmt{(after $\downarrow M$)}\notag\\
+  Y_k(\e^{j\omega M}) &= \frac1M\sum_{l=0}^{M-1}H_k\bigl(\e^{j(\omega-2\pi l/M)}\bigr)\,X\bigl(\e^{j(\omega-2\pi l/M)}\bigr)\cmt{(after $\uparrow M$: replace $\omega$ by $\omega M$)}\notag\\
+  \hat X(\e^{j\omega}) &= \sum_{k=0}^{M-1}F_k(\e^{j\omega})\,Y_k(\e^{j\omega M})\notag\\
+  &= \frac1M\sum_{l=0}^{M-1} X\bigl(\e^{j(\omega-2\pi l/M)}\bigr)\;\underbrace{\sum_{k=0}^{M-1}F_k(\e^{j\omega})\,H_k\bigl(\e^{j(\omega-2\pi l/M)}\bigr)}_{A_l(\omega)}.\label{eq:Al}
+\end{align}
+The $l=0$ term, $T(\omega)=A_0(\omega)/M$, is the \emph{distortion} (what happens to $X$ itself). The terms $l=1,\dots,M-1$ are \emph{aliasing}: copies of $X$ shifted by $2\pi l/M$. PR means $A_l\equiv0$ for $l\neq0$ and $T(\omega)=c\,\e^{-j\omega n_0}$.
+
+\paragraph{The assumption.} For this derivation we assume the prototype has negligible response beyond $\pi/M$:
+\begin{equation}\label{eq:stopband}
+  H_R(\omega)\approx0\quad\text{for }\pi/M\le|\omega|\le\pi.
+\end{equation}
+Then $U_k$ is supported on $(\omega_k-\pi/M,\,\omega_k+\pi/M)$ and $V_k$ on $(-\omega_k-\pi/M,\,-\omega_k+\pi/M)$ (mod $2\pi$). Each has total width $2\pi/M$: the channel's own band $\pi/M$ plus half a band of transition on each side.
+
+\paragraph{Which products survive?} Expand one term of $A_l$ with \eqref{eq:HkUV}--\eqref{eq:FkUV} (write $\omega_l' = \omega-2\pi l/M$ for brevity):
+\begin{equation}
+  F_k(\omega)H_k(\omega_l') = b_ka_k\,U_k(\omega)U_k(\omega_l') + b_ka_k^*\,U_k(\omega)V_k(\omega_l') + b_k^*a_k\,V_k(\omega)U_k(\omega_l') + b_k^*a_k^*\,V_k(\omega)V_k(\omega_l').\notag
+\end{equation}
+A product is non-zero only where the two supports overlap. Two supports of half-width $\pi/M$ overlap iff their centres are less than $2\pi/M$ apart (mod $2\pi$).
+\begin{itemize}[leftmargin=*]
+  \item $U_k(\omega)U_k(\omega_l')$: centres $\omega_k$ and $\omega_k+2\pi l/M$, which are $2\pi l/M$ apart. For $1\le l\le M-1$ that distance mod $2\pi$ is at least $2\pi/M$: no overlap. The same holds for $V_kV_k$.
+  \item $U_k(\omega)V_k(\omega_l')$: centres $\omega_k$ and $-\omega_k+2\pi l/M$, distance
+  \begin{equation}
+    \bigl|2\omega_k-2\pi l/M\bigr| = \frac{\pi}{M}\bigl|2k+1-2l\bigr|.\notag
+  \end{equation}
+  This is less than $2\pi/M$ iff $|2k+1-2l|<2$, i.e.\ $2l\in\{2k,2k+2\}$: \textbf{$l=k$ or $l=k+1$}. (Reducing mod $2\pi$, i.e.\ mod $2M$ in units of $\pi/M$, gives the same conditions mod $M$.)
+  \item $V_k(\omega)U_k(\omega_l')$: by the same computation with $\omega_k\to-\omega_k$, overlap iff $l\equiv-k$ or $l\equiv-k-1\pmod M$. These are the mirror images, at negative frequencies, of the previous case.
+\end{itemize}
+
+\begin{intuition}[what this says]
+After decimation by $M$, the negative band of channel $k$ gets shifted by multiples of $2\pi/M$; the shift by $2\pi k/M$ drops it right on the \emph{lower} edge of channel $k$'s positive band, and the shift by $2\pi(k+1)/M$ drops it on the \emph{upper} edge. So each channel leaks aliasing into its own band, but only near its two edges, i.e.\ only in the regions it shares with its two neighbours.
+\end{intuition}
+
+\paragraph{Pairing the terms at one edge.} Fix $l\in\{1,\dots,M-1\}$ and look at the edge $\omega\approx l\pi/M$ between channels $l-1$ and $l$. From the second bullet, exactly two channels contribute there: $k=l$ (its lower edge) and $k=l-1$ (its upper edge). Compute their shapes.
+\begin{align}
+  \text{$k=l$:}\quad U_l(\omega)\,V_l\bigl(\omega-\tfrac{2\pi l}{M}\bigr) &= H\bigl(\e^{j(\omega-\omega_l)}\bigr)\,H\bigl(\e^{j(\omega-\frac{2\pi l}{M}+\omega_l)}\bigr)\notag\\
+  &= H\bigl(\e^{j(\omega-\omega_l)}\bigr)\,H\bigl(\e^{j(\omega-\omega_{l-1})}\bigr),\cmt{(a)}\notag\\[4pt]
+  \text{$k=l-1$:}\quad U_{l-1}(\omega)\,V_{l-1}\bigl(\omega-\tfrac{2\pi l}{M}\bigr) &= H\bigl(\e^{j(\omega-\omega_{l-1})}\bigr)\,H\bigl(\e^{j(\omega-\frac{2\pi l}{M}+\omega_{l-1})}\bigr)\notag\\
+  &= H\bigl(\e^{j(\omega-\omega_{l-1})}\bigr)\,H\bigl(\e^{j(\omega-\omega_{l})}\bigr),\cmt{(b)}\notag
+\end{align}
+using (a) $\tfrac{2\pi l}{M}-\omega_l = \tfrac{\pi}{M}(2l-l-\tfrac12)=\omega_{l-1}$ and (b) $\tfrac{2\pi l}{M}-\omega_{l-1} = \tfrac{\pi}{M}(2l-l+\tfrac12)=\omega_{l}$. The two shapes are \emph{identical}; call the common function $P_l(\omega)=H(\e^{j(\omega-\omega_{l-1})})H(\e^{j(\omega-\omega_l)})$. Therefore the aliasing at this edge is
+\begin{equation}
+  \bigl(b_la_l^* + b_{l-1}a_{l-1}^*\bigr)\,P_l(\omega).
+\end{equation}
+The coefficients are simple because the $\omega_kN/2$ phases cancel:
+\begin{equation}
+  b_ka_k^* = \e^{-j\theta_k}\e^{-j\omega_kN/2}\cdot\e^{-j\theta_k}\e^{+j\omega_kN/2} = \e^{-j2\theta_k}.
+\end{equation}
+So this edge's aliasing vanishes iff
+\begin{align}
+  \e^{-j2\theta_l} + \e^{-j2\theta_{l-1}} = 0
+  &\iff \e^{-j2(\theta_l-\theta_{l-1})} = -1\notag\\
+  &\iff 2(\theta_l-\theta_{l-1}) \equiv \pi \pmod{2\pi}\notag\\
+  &\iff \theta_l-\theta_{l-1}\equiv\frac{\pi}{2}\pmod{\pi}.\label{eq:adjcond}
+\end{align}
+The mirror-image terms (third bullet) are handled the same way: for $k=M-l$ and $k=M-l-1$ the two shapes are both equal to $P_l(\omega+\pi)$ (shift the computation above by $\pi$), and the coefficients are $b_k^*a_k=\e^{+j2\theta_k}$, so they cancel iff $\theta_{M-l}-\theta_{M-l-1}\equiv\pi/2\pmod\pi$, which is again \eqref{eq:adjcond} for another adjacent pair. As $l$ runs over $1,\dots,M-1$ every adjacent pair appears, so \eqref{eq:adjcond} for all $k=1,\dots,M-1$ cancels \emph{all} adjacent-channel aliasing.
+
+\paragraph{The distortion term and the $\pi/4$.} Now $l=0$:
+\begin{equation}
+  F_kH_k = b_ka_k\,U_k^2 + b_k^*a_k^*\,V_k^2 + \bigl(b_ka_k^*+b_k^*a_k\bigr)U_kV_k.\notag
+\end{equation}
+The cross term $U_k(\omega)V_k(\omega)$ needs centres $\omega_k$ and $-\omega_k$ within $2\pi/M$: distance $2\omega_k=(2k+1)\pi/M$ is below $2\pi/M$ only for $k=0$ (near $\omega=0$), and the distance going the other way round the circle, $2\pi-2\omega_k$, is below $2\pi/M$ only for $k=M-1$ (near $\omega=\pi$). The coefficient is $b_ka_k^*+b_k^*a_k=2\cos2\theta_k$. Killing these two unwanted terms requires
+\begin{equation}
+  \cos2\theta_0=0\quad\text{and}\quad\cos2\theta_{M-1}=0\iff \theta_0,\theta_{M-1}\equiv\frac\pi4\pmod{\frac\pi2}.
+\end{equation}
+Starting from $\theta_0=\pi/4$ and stepping by $\pm\pi/2$ according to \eqref{eq:adjcond}, every $\theta_k$ is an odd multiple of $\pi/4$, so the condition at $k=M-1$ then holds automatically. The choice $\theta_k=(-1)^k\pi/4$ alternates $+\pi/4,-\pi/4,\dots$: consecutive differences are $\mp\pi/2$ and $\theta_0=\pi/4$. Both conditions are met.
+
+With the cross terms gone, the remaining terms use $b_ka_k=\e^{-j\omega_kN}$ and \eqref{eq:linphase}:
+\begin{align}
+  b_ka_k\,U_k(\omega)^2 &= \e^{-j\omega_kN}\,\e^{-j(\omega-\omega_k)N}H_R(\omega-\omega_k)^2 = \e^{-j\omega N}H_R(\omega-\omega_k)^2,\notag\\
+  b_k^*a_k^*\,V_k(\omega)^2 &= \e^{+j\omega_kN}\,\e^{-j(\omega+\omega_k)N}H_R(\omega+\omega_k)^2 = \e^{-j\omega N}H_R(\omega+\omega_k)^2,\notag
+\end{align}
+so
+\begin{equation}\label{eq:Tcmfb}
+  T(\omega) = \frac{\e^{-j\omega N}}{M}\sum_{k=0}^{M-1}\Bigl[H_R(\omega-\omega_k)^2+H_R(\omega+\omega_k)^2\Bigr].
+\end{equation}
+This is a pure delay of $N=L-1$ samples (no phase distortion) times a real gain, which is flat if neighbouring shifted copies of $|H|^2$ add to a constant, i.e.\ if $|H(\e^{j\omega})|^2+|H(\e^{j(\pi/M-\omega)})|^2\approx\text{const}$ for $0\le\omega\le\pi/M$ (\emph{power complementarity} about $\pi/2M$).
+
+\begin{keyresult}[pseudo-QMF cosine bank]
+With the modulation \eqref{eq:cmfb}--\eqref{eq:cmfbsyn}, $\theta_k=(-1)^k\pi/4$, and a linear-phase prototype whose stopband starts at $\pi/M$:
+\begin{itemize}[leftmargin=*]
+  \item all aliasing between adjacent channels cancels exactly;
+  \item the overall response is a pure delay of $L-1$ samples with gain $\frac1M\sum_k[H_R^2(\omega-\omega_k)+H_R^2(\omega+\omega_k)]$, flat if $|H|^2$ is power complementary.
+\end{itemize}
+What is left is aliasing between non-adjacent channels (of the order of the prototype's stopband attenuation) and gain ripple from imperfect power complementarity. This is the classic pseudo-QMF bank (used, for example, in MPEG-1 audio layers I and II).
+\end{keyresult}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_alias.pdf}
+\caption{The functions in \eqref{eq:Al}, computed for $M=4$ with the length-32 prototype of \cref{fig:cosbands} (bottom). Left, $\theta_k=(-1)^k\pi/4$: the distortion $|T|$ is flat (peak-to-peak ripple $\val{FigTripple}$\,dB) and every aliasing term is below $\val{FigAliasGood}$\,dB. Right, $\theta_k=0$ with the same filters: aliasing reaches $\val{FigAliasBad}$\,dB, i.e.\ as large as the signal, and $T$ is distorted near $0$ and $\pi$ (a bump near $0$, a deep notch at $\pi$), where the uncancelled cross terms of channels $0$ and $M-1$ add to the main terms with coefficient $2\cos 2\theta_k = 2$.}
+\label{fig:alias}
+\end{figure}
+
+\begin{remark}[numbers for the pseudo-QMF prototype]
+The prototype in \cref{fig:cosbands} (bottom) and \cref{fig:alias} is a length-32 Kaiser-windowed ($\beta=6$) sinc whose cutoff ($\val{ExThreeQMFfc}\,\pi/M$) was tuned by a grid search for power complementarity (maximum deviation $\val{ExThreeQMFdev}$). Passing white noise through analysis and synthesis, the reconstruction error after fitting the best gain is $\val{ExThreeQMFerr}$ of the signal RMS, i.e.\ about $\val{ExThreeQMFsnr}$\,dB SNR: very good, but not perfect. With $\theta_k=0$ the same experiment gives a relative error of $\val{ExThreeQMFerrZero}$.
+\end{remark}
+
+To make the cancellation \emph{exact} you need more than \eqref{eq:stopband}: conditions on the polyphase components of $h$. The cleanest case, which is also the one used in practice for coding, is $L=2M$. It is the subject of the next subsection.
+
+\input{sec3b_mdct.tex}

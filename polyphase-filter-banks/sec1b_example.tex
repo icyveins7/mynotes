@@ -1,0 +1,187 @@
+\subsection{Worked example: a 4-channel bank, computed both ways}\label{sec:ex1d}
+
+\paragraph{Prototype.} We take $M=4$, $L=12$ (so $R=3$) and a Hamming-windowed sinc with cutoff $\pi/M=\pi/4$, scaled so that $\sum_n h[n]=1$ (unit gain at DC):
+\begin{equation}
+  h[n] = c\cdot\frac{\sin\bigl(\pi(n-5.5)/4\bigr)}{\pi(n-5.5)}\cdot\Bigl(0.54-0.46\cos\frac{2\pi n}{11}\Bigr),\qquad n=0,\dots,11,
+\end{equation}
+with $c$ the normalising constant. The values are in \cref{tab:proto}, the polyphase components in \cref{tab:polymat}, and the impulse and frequency responses in \cref{fig:proto}.
+
+\begin{table}[ht]
+\centering
+\input{generated/ex1_proto.tex}
+\caption{Prototype taps ($\sum h[n] = \val{ExOneSumH}$). The filter is symmetric, $h[n]=h[11-n]$, hence linear phase with delay $5.5$ samples.}
+\label{tab:proto}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex1_polymat.tex}
+\caption{Polyphase components $e_p[r]=h[4r+p]$: read the prototype in rows of 4 and transpose.}
+\label{tab:polymat}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_proto.pdf}
+\caption{Prototype impulse response and magnitude response. With only 12 taps the transition band is wide: $|H|$ is $\val{ExOneHmagPiSixteen}$ at $\omega=\pi/16$, $\val{ExOneHmagPiQuarter}$ at the nominal band edge $\pi/4$, and $\val{ExOneHmagPiHalf}$ ($\val{ExOneHdBPiHalf}$\,dB) at the neighbouring channel centre $\pi/2$.}
+\label{fig:proto}
+\end{figure}
+
+\paragraph{Input.} Two complex tones, $N=32$ samples, $x[n]=0$ for $n<0$:
+\begin{equation}\label{eq:ex1input}
+  x[n] = \underbrace{\e^{j2\pi n/4}}_{\text{exactly at the centre of channel 1}} \;+\; 0.5\,\underbrace{\e^{j2\pi(3/4+1/32)n}}_{\text{in channel 3, offset by }+2\pi/32},\qquad n=0,\dots,31.
+\end{equation}
+The first few samples are in \cref{tab:ex1input}.
+
+\begin{table}[ht]
+\centering
+\begin{minipage}{0.36\linewidth}\centering
+\input{generated/ex1_input.tex}
+\captionof{table}{First input samples.}
+\label{tab:ex1input}
+\end{minipage}\hfill
+\begin{minipage}{0.6\linewidth}\centering\small\setlength{\tabcolsep}{4pt}
+\input{generated/ex1_commutator.tex}
+\captionof{table}{What the commutator feeds each branch, $x_p[m]=x[4m-p]$. Each column is one block of 4 input samples, newest on top.}
+\label{tab:commutator}
+\end{minipage}
+\end{table}
+
+\paragraph{Step 1: commutate.} \Cref{tab:commutator} lists which input sample enters which branch. At $m=4$, the block $x[13],x[14],x[15],x[16]$ is dealt out as $x[16]\to$ branch $0$, $x[15]\to1$, $x[14]\to2$, $x[13]\to3$.
+
+\paragraph{Step 2: branch filters at the low rate.} Each branch convolves its own stream with its 3-tap filter. For example, branch $0$ at $m=4$ uses $x_0[4]=x[16]$, $x_0[3]=x[12]$ and $x_0[2]=x[8]$:
+\begin{align}
+  u_0[4] &= e_0[0]\,x_0[4] + e_0[1]\,x_0[3] + e_0[2]\,x_0[2]\notag\\
+  &= h[0]\,x[16] + h[4]\,x[12] + h[8]\,x[8]\notag\\
+  &= \val{ExOneUzeroTerms}\notag\\
+  &= \val{ExOneUzero}.\notag
+\end{align}
+Doing the same for the other three branches gives
+\begin{align*}
+  u_0[4]&=\val{ExOneU0}, & u_1[4]&=\val{ExOneU1},\\
+  u_2[4]&=\val{ExOneU2}, & u_3[4]&=\val{ExOneU3}.
+\end{align*}
+
+\paragraph{Step 3: one 4-point IDFT.} For $M=4$ the exponentials $\e^{j2\pi kp/4}$ are just powers of $j$, so \eqref{eq:d4} is
+\begin{equation}
+\begin{bmatrix} y_0[m]\\ y_1[m]\\ y_2[m]\\ y_3[m]\end{bmatrix}
+=
+\begin{bmatrix} 1&1&1&1\\ 1&j&-1&-j\\ 1&-1&1&-1\\ 1&-j&-1&j\end{bmatrix}
+\begin{bmatrix} u_0[m]\\ u_1[m]\\ u_2[m]\\ u_3[m]\end{bmatrix}.
+\end{equation}
+For channel 1 at $m=4$:
+\begin{align}
+  y_1[4] &= u_0[4] + j\,u_1[4] - u_2[4] - j\,u_3[4]\notag\\
+  &= (0.1834+0.0980j) + j(-0.1096-0.3239j)\notag\\
+  &\qquad - (-0.2035-0.1157j) - j(0.1032+0.2910j)\notag\\
+  &= (0.1834+0.0980j) + (0.3239-0.1096j)\notag\\
+  &\qquad + (0.2035+0.1157j) + (0.2910-0.1032j)\notag\\
+  &= 1.0018 + 0.0009j.\notag
+\end{align}
+Note that a 4-point (I)DFT needs no multiplications at all, only additions and swapping real/imaginary parts.
+
+\paragraph{Check against the naive bank.} \Cref{tab:compare} puts the result of the literal shift-filter-decimate computation next to the polyphase+IFFT result at $m=4$. Over all 8 outputs of all 4 channels, the largest difference is $\val{ExOneErrFast}$, i.e.\ floating-point rounding. (Using an explicit $4\times4$ matrix instead of the FFT gives $\val{ExOneErrDFT}$.)
+
+\begin{table}[ht]
+\centering
+\input{generated/ex1_compare_m4.tex}
+\caption{All four channels at $m=4$, computed both ways.}
+\label{tab:compare}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex1_outputs.tex}
+\caption{The full channel outputs $y_k[m]$ (polyphase+IFFT, rounded to 3 decimals).}
+\label{tab:ex1out}
+\end{table}
+
+\paragraph{Reading the output (\cref{tab:ex1out}).}
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Transient, $m\le2$.} The filter spans 12 input samples, so until $mM\ge 11$ (i.e.\ $m\ge3$) part of the filter still sees the zeros before $n=0$.
+  \item \textbf{Channel 1.} The tone sits exactly on the channel centre, so after the shift it is at DC and the output is $\sum_n h[n]=1$. The tiny residual ($\approx 0.002$) is leakage from the other tone, which is $\pi+\pi/16$ away and so deep in the stopband.
+  \item \textbf{Channel 3.} The tone is $\Delta\omega=2\pi/32=\pi/16$ above the channel centre. After the shift it is a slow complex exponential $0.5\,\e^{j\pi n/16}$; the filter multiplies it by $H(\e^{j\pi/16})=\val{ExOneHthree}$ (magnitude $\val{ExOneHthreeMag}$), and decimation by 4 turns $\e^{j\pi n/16}$ into $\e^{j\pi m/4}$. So the prediction is
+  \[ y_3[m] = 0.5\,H(\e^{j\pi/16})\,\e^{j\pi m/4}, \]
+  a phasor turning by $45^\circ$ per output sample. At $m=5$: predicted $\val{ExOnePredThreeMfive}$, computed $\val{ExOneYthreeMfive}$. For $m\ge3$ the largest deviation from the prediction is $\val{ExOneErrPredThree}$. It is that small because the first tone lands at $\omega=\pi$ after the channel-3 shift, and $H(\e^{j\pi})=\sum_n(-1)^nh[n]$ is exactly zero for an even-length symmetric filter.
+  \item \textbf{Channels 0 and 2.} These contain no tone; what remains (at most $\val{ExOneMaxLeak}$ in magnitude for $m\ge3$) is leakage through the stopband of a very short filter, e.g.\ tone 1 reaches channel 0 at $|H(\e^{j\pi/2})|=\val{ExOneHmagPiHalf}$ and tone 2 reaches it at $0.5\,|H(\e^{j7\pi/16})|=0.5\times\val{ExOneHmagSevenPiSixteen}$.
+\end{itemize}
+
+\begin{intuition}[what each channel output \emph{is}]
+$y_k[m]$ is the complex envelope of whatever lives in band $k$, sampled at rate $1/M$. A tone at the channel centre is a constant; a tone offset by $\Delta\omega$ is a phasor turning at $M\Delta\omega$ per output sample. That is the same picture you have of a channeliser output in a receiver.
+\end{intuition}
+
+\subsection{Why it is efficient: counting multiplications}\label{sec:cost1d}
+
+We count \emph{multiplications per input sample}, treating \enquote{one data sample times one coefficient} as one multiplication (a real tap times a complex sample is really two real multiplications, but all methods pay the same factor, so the comparison is unaffected). An $M$-point FFT is counted as $\tfrac{M}{2}\log_2M$ (radix-2 butterflies).
+
+\begin{enumerate}[label=(\alph*),leftmargin=*]
+  \item \textbf{Naive, as drawn in \cref{fig:naive}.} Per input sample, each of the $M$ channels does $1$ mixer multiplication and $L$ filter multiplications (the filter runs at the full rate):
+  \begin{equation} C_{\text{naive}} = M(L+1). \end{equation}
+  \item \textbf{Naive, but only computing kept outputs.} The mixer still runs at full rate, but the filter output is only needed every $M$-th sample, so the filter costs $L/M$ per input sample:
+  \begin{equation} C_{\text{smart}} = M\Bigl(1+\frac{L}{M}\Bigr) = M+L. \end{equation}
+  \item \textbf{Polyphase with a direct DFT.} Per block of $M$ input samples: the branch filters together have $L$ taps, so $L$ multiplications; then an $M\times M$ matrix product, $M^2$ multiplications. Per input sample:
+  \begin{equation} C_{\text{poly+DFT}} = \frac{L}{M} + M. \end{equation}
+  \item \textbf{Polyphase with an FFT.}
+  \begin{equation} C_{\text{poly+FFT}} = \frac{L + \tfrac{M}{2}\log_2 M}{M} = \frac{L}{M} + \frac12\log_2M. \end{equation}
+\end{enumerate}
+
+\begin{table}[ht]
+\centering
+\small\setlength{\tabcolsep}{5pt}\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{lcccc}
+\toprule
+ & formula & $M{=}4$, $L{=}12$ & $M{=}64$, $L{=}1024$ & $M{=}1024$, $L{=}16384$\\
+\midrule
+(a) naive & $M(L+1)$ & $\val{CostNaiveA}$ & $\val{CostNaiveB}$ & $\val{CostNaiveC}$\\
+(b) naive, kept outputs only & $M+L$ & $\val{CostSmartA}$ & $\val{CostSmartB}$ & $\val{CostSmartC}$\\
+(c) polyphase + direct DFT & $L/M+M$ & $\val{CostPolyDFTA}$ & $\val{CostPolyDFTB}$ & $\val{CostPolyDFTC}$\\
+(d) polyphase + FFT & $L/M+\tfrac12\log_2M$ & $\val{CostPolyFFTA}$ & $\val{CostPolyFFTB}$ & $\val{CostPolyFFTC}$\\
+\midrule
+ratio (a)/(d) & & $\val{CostRatioA}$ & $\val{CostRatioB}$ & $\val{CostRatioC}$\\
+\bottomrule
+\end{tabular}
+\caption{Multiplications per input sample (model above). The last two columns use the typical design rule $L\approx16M$.}
+\label{tab:cost1d}
+\end{table}
+
+\begin{remark}[$M=4$ is a special case]
+For $M=4$ all twiddle factors are $\pm1,\pm j$, so the FFT costs zero true multiplications and the polyphase bank costs only $L/M=3$ real-times-complex multiplications per input sample. The $\tfrac12\log_2M=1$ in \cref{tab:cost1d} overstates it.
+\end{remark}
+
+There are two separate savings, and it is worth keeping them apart.
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Never compute what you throw away.} Going from (a) to (b) is just the observation that a decimated filter only needs every $M$-th output. Polyphase is the systematic way to do this: by the noble identity, the decimator moves in front of the filters, which then run at the low rate on short subsequences. The filtering cost per input sample drops from $ML$ (all channels) to $L/M$ (all channels together!), because the branch filters are shared by all channels.
+  \item \textbf{Share the modulation.} In (a) and (b), every channel has its own mixer. After the derivation, all channel-specific information is in the weights $\e^{j2\pi kp/M}$, which form a DFT matrix, so all $M$ channels' modulations are done at once by one FFT: $O(\log M)$ per sample instead of $O(M)$.
+\end{enumerate}
+For large $M$ the cost becomes essentially independent of the number of channels: $L/M$ is about the number of taps per channel's transition-band design (16 above), and $\tfrac12\log_2M$ grows very slowly.
+
+\subsection{Synthesis, reconstruction, and critical vs oversampled}\label{sec:synth1d}
+
+This is secondary for an analysis channeliser, but it sets up \cref{sec:cmfb}.
+
+\paragraph{The synthesis bank.} To rebuild a full-rate signal, upsample each channel, filter with a synthesis prototype $g[n]$ shifted back up to band $k$, and add:
+\begin{equation}\label{eq:synth}
+  \hat x[n] = \sum_{k=0}^{M-1}\sum_m y_k[m]\,g[n-mM]\,\e^{j2\pi kn/M}.
+\end{equation}
+Its polyphase form follows the same steps in reverse. Write $n=sM+q$ with $q\in\{0,\dots,M-1\}$; then $\e^{j2\pi kn/M}=\e^{j2\pi kq/M}$ and
+\begin{align}
+  \hat x[sM+q] &= \sum_m g[(s-m)M+q]\;\sum_{k=0}^{M-1} y_k[m]\,\e^{j2\pi kq/M}\cmt{(swap sums)}\notag\\
+  &= \sum_m g_q[s-m]\;\sum_{k}\sum_{p} u_p[m]\,\e^{j2\pi k(p+q)/M}\cmt{(insert \eqref{eq:d4}; $g_q[r]:=g[rM+q]$)}\notag\\
+  &= \sum_m g_q[s-m]\; M\,u_{\langle -q\rangle}[m]\cmt{(\eqref{eq:rootsum}: only $p\equiv -q \bmod M$ survives)}\notag\\
+  &= M\,\bigl(g_q * e_{\langle -q\rangle} * x_{\langle -q\rangle}\bigr)[s],\label{eq:synthpoly}
+\end{align}
+where $\langle\cdot\rangle$ means \enquote{mod $M$}. So, after the DFT and IDFT cancel, the analysis-synthesis cascade decouples into $M$ independent low-rate paths: path $q$ carries the input phase $x_{\langle-q\rangle}$ through the filter $g_q*e_{\langle-q\rangle}$.
+
+\begin{keyresult}[no good FIR critically sampled DFT banks]
+Perfect reconstruction ($\hat x[n]=c\,x[n-n_0]$) requires every path filter $g_q*e_{\langle-q\rangle}$ to be a pure delay $c'\delta[\,\cdot-t_q]$ (with delays tied together so the total delay is the same for all $q$). For FIR filters, a convolution of two finite sequences is a single impulse only if each factor is a single impulse (the degree of a product of polynomials is the sum of the degrees). Hence \emph{each polyphase component $e_p$ has exactly one non-zero tap}: the prototype has at most $M$ non-zero taps, one per residue class mod $M$. The canonical example is the length-$M$ rectangle, i.e.\ the plain block DFT, whose frequency response is a Dirichlet kernel with sidelobes only $13$\,dB down.
+\end{keyresult}
+
+\begin{remark}[checked numerically]
+With the rectangle $h=\mathbf 1_{[0,M)}$ and $g=\mathbf 1_{[1,M]}$, the cascade reconstructs $\hat x[n]=M\,x[n-M]$ to $\val{ExOneRectPR}$. With our 12-tap Hamming prototype used for both analysis and synthesis, the best possible complex gain and delay still leave a relative error of $\val{ExOneHammingPRerr}$: far from reconstruction.
+\end{remark}
+
+This is the discrete, FIR version of the \emph{Balian--Low theorem}: a critically sampled family of shifted and modulated copies of one window cannot be a stable basis with a window that is well localised in both time and frequency. There are two ways out.
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Oversample}: decimate by $D<M$ (e.g.\ $D=M/2$). The analysis is then a redundant \emph{frame}, the polyphase paths no longer decouple into scalars, and good PR or near-PR designs exist. Remember the phase factor \eqref{eq:convphase} and that the polyphase structure needs a small modification (the commutator advances by $D$ per output, and the branch outputs are circularly shifted before the FFT). Many comms channelisers are of this type, or simply do not need reconstruction.
+  \item \textbf{Change the modulation}: cosine modulation with carefully chosen phases. This is \cref{sec:cmfb}.
+\end{itemize}
