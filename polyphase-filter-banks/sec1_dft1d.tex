@@ -1,0 +1,337 @@
+\clearpage
+\section{The 1D polyphase DFT filter bank}\label{sec:dft1d}
+
+\subsection{The direct (naive) analysis bank}\label{sec:naive1d}
+
+We have a complex (or real) input $x[n]$ and want $M$ channels, equally spaced in frequency. Channel $k$ is centred at
+\begin{equation}
+  \omega_k = \frac{2\pi k}{M},\qquad k=0,1,\dots,M-1,
+\end{equation}
+and has width $2\pi/M$, so together the channels tile the whole circle $[0,2\pi)$ exactly once. To get channel $k$ out at baseband we do three things, shown in \cref{fig:naive}.
+
+\begin{enumerate}[label=\textbf{Step \arabic*.},leftmargin=*]
+  \item \textbf{Shift} band $k$ down to zero frequency by mixing with $\e^{-j\omega_k n}$:
+  \begin{equation}
+    v_k[n] = x[n]\,\e^{-j2\pi kn/M}\quad\Longleftrightarrow\quad V_k(\e^{j\omega}) = X\!\left(\e^{j(\omega+2\pi k/M)}\right).
+  \end{equation}
+  The spectrum moves \emph{left} by $2\pi k/M$, so what was at $\omega_k$ is now at $0$.
+  \item \textbf{Lowpass} with the prototype $h[n]$, whose passband is $|\omega|\lesssim\pi/M$:
+  \begin{equation}
+    w_k[n] = (h*v_k)[n] = \sum_{\ell} h[\ell]\, v_k[n-\ell].
+  \end{equation}
+  \item \textbf{Downsample} by $M$: keep $w_k[mM]$.
+\end{enumerate}
+
+Putting the three together gives the output of channel $k$ at (low-rate) time $m$:
+\begin{align}
+  y_k[m] &= w_k[mM]\notag\\
+  &= \sum_{\ell} h[\ell]\, v_k[mM-\ell]\cmt{(definition of the convolution, evaluated at $n=mM$)}\notag\\
+  &= \sum_{n} h[mM-n]\, v_k[n]\cmt{(rename $n=mM-\ell$)}\notag\\
+  &= \boxed{\;\sum_{n} x[n]\, h[mM-n]\, \e^{-j2\pi kn/M}\;}\label{eq:naive1d}
+\end{align}
+Equation \eqref{eq:naive1d} is \emph{the} definition of the analysis bank for the rest of these notes. Everything we do below is an exact rewriting of it.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=6mm and 10mm]
+  \node (x) at (0,0) {$x[n]$};
+  \coordinate (sp) at (1.2,0);
+  \foreach \k/\y in {0/2.1,1/0.7,2/-0.7,3/-2.1}{
+    \node[mix] (m\k) at (2.6,\y) {$\times$};
+    \node[lab,above left=0.3mm and -1mm of m\k] {$\e^{-j2\pi \k n/4}$};
+    \node[blk,right=9mm of m\k] (h\k) {$h[n]$};
+    \node[dec,right=9mm of h\k] (d\k) {$\downarrow 4$};
+    \node[right=9mm of d\k] (y\k) {$y_{\k}[m]$};
+    \draw[sig] (m\k) -- node[lab,above]{$v_{\k}[n]$} (h\k);
+    \draw[sig] (h\k) -- node[lab,above]{$w_{\k}[n]$} (d\k);
+    \draw[sig] (d\k) -- (y\k);
+    \draw[sig] (sp) |- (m\k);
+  }
+  \draw[thick] (x) -- (sp);
+  \fill (sp) circle (1.5pt);
+  \node[lab,align=center,text width=3cm] at (5.2,-3.1) {all at the full input rate};
+  \node[lab,align=center,text width=3cm] at (9.2,-3.1) {discards $3$ of every $4$ outputs};
+\end{tikzpicture}
+\caption{The direct 4-channel analysis bank: per channel, a mixer, a full-rate lowpass filter, and a decimator.}
+\label{fig:naive}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_dft_resp.pdf}
+\caption{Frequency responses $|H_k(\e^{j\omega})|=|H(\e^{j(\omega-2\pi k/4)})|$ of the four channels of the example bank (prototype of \cref{sec:ex1d}). Channel $k$ is the prototype moved to $2\pi k/4$. Dotted lines are the nominal band edges at odd multiples of $\pi/4$. Note that channel $2$ sits at $\omega=\pi\equiv-\pi$ and so appears split across the two ends of the plot.}
+\label{fig:dftresp}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=1.25]
+  \draw[->,thick] (-2,0) -- (2,0) node[right] {$\Re z$};
+  \draw[->,thick] (0,-1.8) -- (0,1.8) node[above] {$\Im z$};
+  \foreach \k/\c in {0/blue,1/orange,2/green!60!black,3/red}{
+    \draw[line width=4pt,\c,opacity=0.55] ({90*\k-45}:1.3) arc ({90*\k-45}:{90*\k+45}:1.3);
+    \fill[\c] ({90*\k}:1.3) circle (1.6pt);
+    \node[font=\small] at ({90*\k}:1.72) {$k=\k$};
+  }
+  \foreach \a in {45,135,225,315} \draw[gray,dashed] (0,0) -- (\a:1.55);
+  \node[font=\footnotesize,gray] at (1.55,1.25) {$\omega=\pi/4$};
+  \node[font=\footnotesize,align=center] at (3.6,0.6) {channel $k$ centred at\\ $\omega_k=2\pi k/4$,\\ width $2\pi/4$};
+\end{tikzpicture}
+\caption{The same tiling drawn on the unit circle $z=\e^{j\omega}$: four arcs of $90^\circ$ each, centred on the 4th roots of unity. A complex bank needs the whole circle because, for complex input, positive and negative frequencies carry different information.}
+\label{fig:circle}
+\end{figure}
+
+\begin{intuition}[why this is wasteful]
+Look at \cref{fig:naive}. Each filter runs at the full input rate and produces $M$ outputs for every one we keep, so $(M-1)/M$ of all filtering work is thrown away. On top of that each channel has its own mixer, although all the mixers use the \emph{same} family of exponentials $\e^{-j2\pi kn/M}$, which only take $M$ distinct values. Both of these redundancies are what the polyphase structure removes.
+\end{intuition}
+
+\subsection{Two conventions: modulate the input or modulate the filter}\label{sec:conventions}
+
+There is a second, equally common way to describe the same bank: instead of shifting the input down to the filter, shift the filter up to the band. Define the bandpass filters
+\begin{equation}
+  h_k[n] = h[n]\,\e^{+j2\pi kn/M}\quad\Longleftrightarrow\quad H_k(\e^{j\omega}) = H\!\left(\e^{j(\omega-2\pi k/M)}\right),
+\end{equation}
+filter the input with $h_k$, and decimate by a general factor $D$ (we will set $D=M$ in a moment). Call this output $\tilde y_k[m]$:
+\begin{align}
+  \tilde y_k[m] &= \sum_n x[n]\, h_k[mD-n]\notag\\
+  &= \sum_n x[n]\, h[mD-n]\,\e^{j2\pi k(mD-n)/M}\cmt{(insert the definition of $h_k$)}\notag\\
+  &= \e^{j2\pi kmD/M}\sum_n x[n]\, h[mD-n]\,\e^{-j2\pi kn/M}\cmt{(the factor $\e^{j2\pi kmD/M}$ does not depend on $n$)}\notag\\
+  &= \e^{j2\pi kmD/M}\; y^{(D)}_k[m],\label{eq:convphase}
+\end{align}
+where $y_k^{(D)}$ is \eqref{eq:naive1d} with $mM$ replaced by $mD$. So the two conventions differ by a channel- and time-dependent phase rotation $\e^{j2\pi kmD/M}$. Two cases:
+\begin{itemize}
+  \item \textbf{Critically sampled, $D=M$}: the factor is $\e^{j2\pi km}=1$. The two descriptions give \emph{identical} outputs.
+  \item \textbf{Oversampled, e.g.\ $D=M/2$}: the factor is $\e^{j\pi km}=(-1)^{km}$, which flips the sign of every other sample of the odd channels. Ignoring this is a classic bug when building an oversampled channeliser from a critically sampled design.
+\end{itemize}
+
+\begin{remark}[checked numerically]
+For the example of \cref{sec:ex1d}, the two conventions agree to $\val{ExOneErrModFilt}$ at $D=M=4$. At $D=2$ they differ by up to $\val{ExOneDiffNoPhaseD}$ in absolute value, but after applying the phase factor of \eqref{eq:convphase} they agree to $\val{ExOneErrPhaseD}$.
+\end{remark}
+
+From now on we use $D=M$, so both descriptions are the same and we can use whichever is more convenient.
+
+\subsection{Polyphase decomposition of the prototype}\label{sec:polyphase}
+
+Write the filter length as $L=RM$ (pad $h$ with zeros if necessary). Every tap index $\ell\in\{0,\dots,L-1\}$ can be written uniquely as
+\begin{equation}
+  \ell = rM+p,\qquad r\in\{0,\dots,R-1\},\quad p\in\{0,\dots,M-1\},
+\end{equation}
+where $r$ says \enquote{which block of $M$ taps} and $p$ says \enquote{which position inside the block}.
+The \textbf{Type-1 polyphase components} of $h$ are the $M$ subsequences obtained by fixing $p$:
+\begin{equation}\label{eq:polycomp}
+  e_p[r] = h[rM+p],\qquad p=0,\dots,M-1,\quad r=0,\dots,R-1.
+\end{equation}
+Component $e_p$ is $h$ downsampled by $M$ after advancing it by $p$ samples. Each has only $R=L/M$ taps.
+
+In the $z$-domain,
+\begin{align}
+  H(z) &= \sum_{\ell=0}^{L-1} h[\ell]\, z^{-\ell}\notag\\
+  &= \sum_{p=0}^{M-1}\sum_{r=0}^{R-1} h[rM+p]\, z^{-(rM+p)}\cmt{(split $\ell=rM+p$; each $\ell$ appears exactly once)}\notag\\
+  &= \sum_{p=0}^{M-1} z^{-p}\sum_{r=0}^{R-1} e_p[r]\,\bigl(z^{M}\bigr)^{-r}\cmt{(pull out $z^{-p}$, use \eqref{eq:polycomp})}\notag\\
+  &= \sum_{p=0}^{M-1} z^{-p}\, E_p\!\left(z^M\right),\qquad E_p(z) = \sum_{r} e_p[r]\,z^{-r}.\label{eq:polyz}
+\end{align}
+So $H(z)$ is a sum of $M$ \enquote{sparse} filters $E_p(z^M)$ (only every $M$-th tap non-zero), each preceded by a delay of $p$ samples.
+
+\begin{example}[polyphase split for $M=4$, $L=12$]
+With $R=3$, the 12 taps $h[0],\dots,h[11]$ are dealt out like cards into 4 piles:
+\[
+\begin{array}{c|ccc}
+ & r=0 & r=1 & r=2\\\hline
+ e_0 & h[0] & h[4] & h[8]\\
+ e_1 & h[1] & h[5] & h[9]\\
+ e_2 & h[2] & h[6] & h[10]\\
+ e_3 & h[3] & h[7] & h[11]
+\end{array}
+\qquad\Longrightarrow\qquad
+H(z) = E_0(z^4) + z^{-1}E_1(z^4) + z^{-2}E_2(z^4) + z^{-3}E_3(z^4).
+\]
+For instance $E_1(z^4) = h[1] + h[5]z^{-4} + h[9]z^{-8}$, and $z^{-1}E_1(z^4)=h[1]z^{-1}+h[5]z^{-5}+h[9]z^{-9}$ restores the original positions $1,5,9$. The numeric values for our prototype are in \cref{tab:polymat}.
+\end{example}
+
+\begin{remark}[Type-2 components]
+Some texts use $H(z)=\sum_p z^{-(M-1-p)}E'_p(z^M)$ with $E'_p=E_{M-1-p}$. This just numbers the branches in the opposite order. It changes whether the final transform is a DFT or an IDFT, and which way the commutator turns, but nothing else.
+\end{remark}
+
+\subsection{The noble identities}\label{sec:noble}
+
+The polyphase trick needs one more ingredient: a rule for moving a decimator past a filter.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+  \begin{scope}
+    \node (a) at (0,0) {};
+    \node[blk,right=8mm of a] (g) {$G(z^M)$};
+    \node[dec,right=8mm of g] (d) {$\downarrow M$};
+    \node[right=8mm of d] (b) {};
+    \draw[sig] (a) -- (g); \draw[sig] (g) -- (d); \draw[sig] (d) -- (b);
+    \node at (5.2,0) {$\equiv$};
+    \node (a2) at (5.8,0) {};
+    \node[dec,right=8mm of a2] (d2) {$\downarrow M$};
+    \node[blk,right=8mm of d2] (g2) {$G(z)$};
+    \node[right=8mm of g2] (b2) {};
+    \draw[sig] (a2) -- (d2); \draw[sig] (d2) -- (g2); \draw[sig] (g2) -- (b2);
+    \node[lab] at (-0.4,0) {(I)};
+  \end{scope}
+  \begin{scope}[yshift=-1.5cm]
+    \node (a) at (0,0) {};
+    \node[dec,right=8mm of a] (d) {$\uparrow M$};
+    \node[blk,right=8mm of d] (g) {$G(z^M)$};
+    \node[right=8mm of g] (b) {};
+    \draw[sig] (a) -- (d); \draw[sig] (d) -- (g); \draw[sig] (g) -- (b);
+    \node at (5.2,0) {$\equiv$};
+    \node (a2) at (5.8,0) {};
+    \node[blk,right=8mm of a2] (g2) {$G(z)$};
+    \node[dec,right=8mm of g2] (d2) {$\uparrow M$};
+    \node[right=8mm of d2] (b2) {};
+    \draw[sig] (a2) -- (g2); \draw[sig] (g2) -- (d2); \draw[sig] (d2) -- (b2);
+    \node[lab] at (-0.4,0) {(II)};
+  \end{scope}
+\end{tikzpicture}
+\caption{The noble identities. (I) A filter in $z^M$ followed by $\downarrow M$ equals $\downarrow M$ followed by the filter in $z$. (II) is the mirror image for expanders.}
+\label{fig:noble}
+\end{figure}
+
+\begin{proposition}[Noble identity I]
+Let $g[r]$ be any filter and let $g_{\uparrow}$ be its upsampled version, $g_\uparrow[n]=g[n/M]$ if $M\mid n$ and $0$ otherwise (so $G_\uparrow(z)=G(z^M)$). Then for every input $x$,
+\[
+  \dn{M}\bigl(g_\uparrow * x\bigr) = g * \bigl(\dn{M}x\bigr).
+\]
+\end{proposition}
+\begin{proof}
+Let $w=g_\uparrow*x$. Only taps at multiples of $M$ are non-zero, so
+\begin{align}
+  w[n] &= \sum_{\ell} g_\uparrow[\ell]\,x[n-\ell]\notag\\
+  &= \sum_{r} g[r]\,x[n-rM]\cmt{(only $\ell=rM$ survive, and $g_\uparrow[rM]=g[r]$)}.\notag
+\end{align}
+Now decimate, i.e.\ evaluate at $n=mM$:
+\begin{align}
+  w[mM] &= \sum_{r} g[r]\,x[mM-rM]\notag\\
+  &= \sum_r g[r]\,x[(m-r)M]\cmt{(factor out $M$)}\notag\\
+  &= \sum_r g[r]\,(\dn{M}x)[m-r]\cmt{(definition of $\dn{M}x$)}\notag\\
+  &= \bigl(g*(\dn{M}x)\bigr)[m].\notag
+\end{align}
+This is the right-hand side.
+\end{proof}
+
+\begin{proposition}[Noble identity II]
+$g_\uparrow * (\up{M}x) = \up{M}(g*x)$.
+\end{proposition}
+\begin{proof}
+Let $v=g_\uparrow*(\up{M}x)$. Then
+\begin{align}
+  v[n] &= \sum_r g[r]\,(\up{M}x)[n-rM]\cmt{(as before, only taps $\ell=rM$ survive)}.\notag
+\end{align}
+$(\up{M}x)[n-rM]$ is non-zero only when $M\mid(n-rM)$, i.e.\ when $M\mid n$. So $v[n]=0$ unless $n=sM$, and in that case
+\begin{align}
+  v[sM] &= \sum_r g[r]\,(\up{M}x)[(s-r)M] = \sum_r g[r]\,x[s-r] = (g*x)[s],\notag
+\end{align}
+which is exactly $\up{M}(g*x)$ evaluated at $n=sM$ (and zero elsewhere).
+\end{proof}
+
+\begin{intuition}[what identity I says]
+A filter in $z^M$ only ever combines input samples that are $M$ apart. If we are going to keep only every $M$-th output anyway, we may as well first pick every $M$-th input and run the short filter $G(z)$ on those. Nothing that was kept depended on the samples we dropped.
+\end{intuition}
+
+\subsection{Deriving the polyphase DFT structure}\label{sec:derivation1d}
+
+We now rewrite \eqref{eq:naive1d} one step at a time. Each line is justified on the right.
+\begin{align}
+  y_k[m] &= \sum_{n} x[n]\,h[mM-n]\,\e^{-j2\pi kn/M}\notag\\[2pt]
+  &= \sum_{\ell=0}^{L-1} h[\ell]\,x[mM-\ell]\,\e^{-j2\pi k(mM-\ell)/M}\cmt{(substitute $\ell = mM-n$; $h[\ell]=0$ outside $0\le\ell<L$)}\label{eq:d1}\\[2pt]
+  &= \sum_{\ell=0}^{L-1} h[\ell]\,x[mM-\ell]\,\underbrace{\e^{-j2\pi km}}_{=1}\,\e^{+j2\pi k\ell/M}\cmt{(split the exponent)}\notag\\[2pt]
+  &= \sum_{\ell=0}^{L-1} h[\ell]\,x[mM-\ell]\,\e^{j2\pi k\ell/M}.\label{eq:d2}
+\end{align}
+Notice what happened: the mixer has moved from the \emph{input} sample index $n$ to the \emph{filter tap} index $\ell$. This is the \enquote{modulate the filter} picture of \cref{sec:conventions}, and it is free because $D=M$. Next we split the tap index into polyphase form, $\ell = rM+p$:
+\begin{align}
+  y_k[m] &= \sum_{p=0}^{M-1}\sum_{r=0}^{R-1} h[rM+p]\;x[mM-rM-p]\;\e^{j2\pi k(rM+p)/M}\cmt{(each $\ell$ once)}\notag\\[2pt]
+  &= \sum_{p=0}^{M-1}\sum_{r=0}^{R-1} h[rM+p]\;x[(m-r)M-p]\;\underbrace{\e^{j2\pi kr}}_{=1}\,\e^{j2\pi kp/M}\cmt{(regroup; split exponent)}\notag\\[2pt]
+  &= \sum_{p=0}^{M-1}\e^{j2\pi kp/M}\;\sum_{r=0}^{R-1} e_p[r]\;x[(m-r)M-p].\label{eq:d3}
+\end{align}
+The key point is that the exponential no longer depends on $r$, so it comes out of the inner sum. Now define the \textbf{commutated input streams}
+\begin{equation}\label{eq:commutator}
+  x_p[m] = x[mM-p],\qquad p=0,\dots,M-1,
+\end{equation}
+so that $x[(m-r)M-p] = x_p[m-r]$. The inner sum is then an ordinary convolution at the low rate:
+\begin{equation}\label{eq:branch}
+  u_p[m] = \sum_{r=0}^{R-1} e_p[r]\,x_p[m-r] = (e_p*x_p)[m].
+\end{equation}
+Substituting into \eqref{eq:d3}:
+\begin{align}
+  y_k[m] &= \sum_{p=0}^{M-1} u_p[m]\,\e^{j2\pi kp/M}\label{eq:d4}\\
+  &= M\cdot\IDFT_M\bigl\{u_0[m],u_1[m],\dots,u_{M-1}[m]\bigr\}[k].\label{eq:d5}
+\end{align}
+
+\begin{keyresult}[the polyphase DFT analysis bank]
+For every low-rate time $m$:
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Commutate:} deal the newest block of $M$ input samples into the branches, $x_p[m]=x[mM-p]$ (newest sample $x[mM]$ to branch $0$, oldest $x[mM-M+1]$ to branch $M-1$).
+  \item \textbf{Filter:} each branch runs its own $R$-tap filter $e_p[r]=h[rM+p]$ at the \emph{low} rate: $u_p[m]=(e_p*x_p)[m]$.
+  \item \textbf{Transform:} one $M$-point IDFT across the branches (times $M$): $y_k[m]=\sum_p u_p[m]\,\e^{j2\pi kp/M}$, computed with an FFT.
+\end{enumerate}
+This produces \emph{exactly} the same numbers as the shift-filter-decimate bank \eqref{eq:naive1d}. No approximation was made anywhere.
+\end{keyresult}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node (x) at (-0.6,0) {$x[n]$};
+  \foreach \p/\y in {0/0,1/-1.4,2/-2.8,3/-4.2}{
+    \coordinate (t\p) at (0.6,\y);
+    \node[dec] (d\p) at (2.3,\y) {$\downarrow 4$};
+    \node[blk] (e\p) at (4.5,\y) {$E_{\p}(z)$};
+    \draw[sig] (t\p) -- (d\p);
+    \draw[sig] (d\p) -- node[lab,above]{$x_{\p}[m]$} (e\p);
+    \draw[sig] (e\p) -- node[lab,above]{$u_{\p}[m]$} (7.0,\y);
+    \fill (t\p) circle (1.5pt);
+  }
+  \draw[thick] (x) -- (t0);
+  \foreach \a/\b in {0/1,1/2,2/3}{
+    \node[sml,fill=white] (z\a) at (0.6,{-1.4*\a-0.7}) {$z^{-1}$};
+    \draw[thick] (t\a) -- (z\a); \draw[thick] (z\a) -- (t\b);
+  }
+  \node[draw,thick,minimum width=2.2cm,minimum height=5.2cm,align=center,fill=orange!8] (F) at (8.1,-2.1) {$4$-point\\IFFT\\[2pt]$\times 4$};
+  \foreach \k/\y in {0/0,1/-1.4,2/-2.8,3/-4.2}{
+    \draw[sig] (9.2,\y) -- (9.9,\y) node[right] {$y_{\k}[m]$};
+  }
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror}] (1.6,-4.8) -- (5.4,-4.8) node[midway,below=6pt,lab,align=center]{commutator + $R=3$-tap branch filters,\\all at the low rate $1/4$};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror}] (7.0,-4.8) -- (9.2,-4.8) node[midway,below=6pt,lab,align=center]{shared \enquote{mixer}\\for all channels};
+  % commutator sketch
+  \begin{scope}[shift={(12.9,-1.6)}]
+    \draw[thick] (0,0) circle (0.9);
+    \foreach \p/\a in {0/90,1/0,2/270,3/180}{
+      \fill (\a:0.9) circle (1.6pt);
+      \node[lab] at (\a:1.25) {$\p$};
+    }
+    \draw[-{Stealth},thick,blue!60!black] (0,0) -- (60:0.8);
+    \draw[-{Stealth},blue!60!black] (200:0.55) arc (200:110:0.55);
+    \node[lab,align=center] at (0,-1.9) {equivalent\\commutator:\\ $x[4m-p]\to p$};
+  \end{scope}
+\end{tikzpicture}
+\caption{Polyphase implementation for $M=4$. The delay chain followed by decimators is the same as a commutator that deals each block of 4 input samples into the 4 branches (right). Each branch filter has $L/M=3$ taps and runs at one quarter of the input rate. One 4-point IFFT, scaled by $4$, replaces the 4 mixers.}
+\label{fig:polyfft}
+\end{figure}
+
+\paragraph{The same result via the $z$-domain and the noble identity.} It is worth seeing the derivation once more as block-diagram algebra, because that is how it generalises to 2D and to the cosine bank. The channel-$k$ bandpass filter is
+\begin{align}
+  H_k(z) = \sum_n h[n]\,\e^{j2\pi kn/M} z^{-n}
+  &= \sum_n h[n]\,\bigl(z\,\e^{-j2\pi k/M}\bigr)^{-n} = H\!\left(zW_M^{k}\right).\notag
+\end{align}
+Insert the polyphase form \eqref{eq:polyz} with $z$ replaced by $zW_M^k$:
+\begin{align}
+  H\!\left(zW_M^{k}\right) &= \sum_{p=0}^{M-1}\bigl(zW_M^{k}\bigr)^{-p}\,E_p\!\left(\bigl(zW_M^{k}\bigr)^{M}\right)\notag\\
+  &= \sum_{p=0}^{M-1} z^{-p}\,W_M^{-kp}\,E_p\!\left(z^{M}\,\underbrace{W_M^{kM}}_{=1}\right)\notag\\
+  &= \sum_{p=0}^{M-1} \e^{j2\pi kp/M}\; z^{-p}\,E_p\!\left(z^M\right).\label{eq:Hkpoly}
+\end{align}
+So channel $k$ is \enquote{delay by $p$, filter with $E_p(z^M)$, weight by $\e^{j2\pi kp/M}$, sum over $p$, then $\downarrow M$}. The weights are constants, so they commute with the decimator. Noble identity I moves $\downarrow M$ in front of $E_p(z^M)$, where it becomes $E_p(z)$. Finally, \enquote{delay by $p$ then $\downarrow M$} is exactly $x_p[m]=x[mM-p]$. That is \cref{fig:polyfft}, and the branch part (delays, decimators, $E_p$) does not depend on $k$, so it is shared by all channels.
+
+\begin{caution}[where the index conventions bite]
+\begin{itemize}[leftmargin=*]
+  \item If you deal the block the other way round ($x[mM]$ to branch $M-1$), you get a forward DFT instead of an IDFT, possibly with an extra phase $\e^{\pm j2\pi k/M}$ per channel.
+  \item If your commutator starts its block at $x[mM]$ rather than ending there (i.e.\ $x_p[m]=x[mM+p]$), the branch filters see a shifted input and the output picks up a phase $\e^{j2\pi k(\cdot)/M}$ that you must track if channel phase matters.
+  \item If you number channel $k$ as the band at $-2\pi k/M$ (some receivers do, because the mixer is $\e^{+j}$), DFT and IDFT swap.
+\end{itemize}
+None of these change magnitudes. All of them change phases, which matters for anything coherent downstream.
+\end{caution}
+
+\input{sec1b_example.tex}

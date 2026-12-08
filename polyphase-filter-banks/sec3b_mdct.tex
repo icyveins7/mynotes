@@ -1,0 +1,259 @@
+\subsection{The lapped case $L=2M$: the bank is an MDCT}\label{sec:mdct}
+
+Take $L=2M$, so each filter spans two blocks and consecutive analysis windows overlap by $50\%$. The standard prototype is the \textbf{sine window}
+\begin{equation}\label{eq:sinewin}
+  h[n] = \sin\Bigl(\frac{\pi(n+\tfrac12)}{2M}\Bigr),\qquad n=0,\dots,2M-1,
+\end{equation}
+which is symmetric, $h[2M-1-n]=h[n]$, and satisfies the \textbf{Princen--Bradley condition}
+\begin{equation}\label{eq:pb}
+  h[n]^2 + h[n+M]^2 = 1,\qquad n=0,\dots,M-1,
+\end{equation}
+because $h[n+M]=\sin\bigl(\frac{\pi(n+\frac12)}{2M}+\frac\pi2\bigr)=\cos\bigl(\frac{\pi(n+\frac12)}{2M}\bigr)$ and $\sin^2+\cos^2=1$. We will see that \eqref{eq:pb} is exactly what makes reconstruction perfect.
+
+\paragraph{Rewriting the filter bank as a block transform.} The analysis output is $y_k[m]=\sum_{\ell=0}^{2M-1}h_k[\ell]\,x[mM-\ell]$. It uses the $2M$ input samples $x[mM-2M+1],\dots,x[mM]$. Index this block in natural time order,
+\begin{equation}
+  b_m[i] = x[mM-2M+1+i],\qquad i=0,\dots,2M-1,
+\end{equation}
+so that $\ell=2M-1-i$. Then
+\begin{align}
+  y_k[m] &= \sum_{i=0}^{2M-1} h_k[2M-1-i]\,b_m[i],\notag\\
+  h_k[2M-1-i] &= 2h[2M-1-i]\cos\Bigl(\omega_k\bigl(2M-1-i-\tfrac{2M-1}{2}\bigr)+\theta_k\Bigr)\notag\\
+  &= 2h[i]\cos\Bigl(\omega_k\bigl(\tfrac{2M-1}{2}-i\bigr)+\theta_k\Bigr)\cmt{(window symmetric)}\notag\\
+  &= 2h[i]\cos\Bigl(\omega_k\bigl(i-M+\tfrac12\bigr)-\theta_k\Bigr)\cmt{($\cos$ is even)}.\label{eq:revkernel}
+\end{align}
+The MDCT kernel is $\cos\bigl(\omega_k(i+\tfrac12+\tfrac M2)\bigr)$. The difference between its argument and the argument in \eqref{eq:revkernel} is
+\begin{equation}
+  D_k = \omega_k\Bigl(i+\tfrac12+\tfrac M2\Bigr) - \Bigl[\omega_k\bigl(i-M+\tfrac12\bigr)-\theta_k\Bigr] = \frac{3M}{2}\,\omega_k+\theta_k = \frac{3\pi}{2}\Bigl(k+\frac12\Bigr)+(-1)^k\frac\pi4,
+\end{equation}
+which does not depend on $i$. Evaluating it:
+\[
+\begin{array}{c|cccc}
+k \bmod 4 & 0 & 1 & 2 & 3\\\hline
+D_k & \frac{3\pi}{4}+\frac\pi4=\pi & \frac{9\pi}{4}-\frac\pi4=2\pi & \frac{15\pi}{4}+\frac\pi4=4\pi & \frac{21\pi}{4}-\frac\pi4=5\pi\\
+\cos D_k & -1 & +1 & +1 & -1
+\end{array}
+\]
+and $D_{k+4}=D_k+6\pi$, so the pattern repeats. Since $\sin D_k=0$, $\cos(\alpha-D_k)=\cos\alpha\cos D_k$, and therefore
+\begin{equation}\label{eq:cmfbmdct}
+  \boxed{\;y_k[m] = 2\,s_k\sum_{i=0}^{2M-1} z_m[i]\cos\Bigl(\frac{\pi}{M}\bigl(i+\tfrac12+\tfrac M2\bigr)\bigl(k+\tfrac12\bigr)\Bigr) = 2\,s_k\,\mathrm{MDCT}\{z_m\}[k],\;}
+\end{equation}
+with the windowed block $z_m[i]=h[i]\,b_m[i]$ and $s_k=\cos D_k\in\{-1,+1,+1,-1,\dots\}$. So the $L=2M$ cosine-modulated bank is \emph{exactly} the MDCT of windowed, 50\%-overlapping blocks, up to a fixed sign per channel. (In the example, $s=(\val{ExThreeSigns})$.)
+
+\paragraph{The MDCT kernel is a shifted DCT-IV kernel.} Compare
+\begin{equation}
+  \underbrace{\cos\Bigl(\frac{\pi}{M}\bigl(i+\tfrac12+\tfrac M2\bigr)\bigl(k+\tfrac12\bigr)\Bigr)}_{\text{MDCT, }i=0,\dots,2M-1}
+  \qquad\text{and}\qquad
+  \underbrace{\cos\Bigl(\frac{\pi}{M}\bigl(i+\tfrac12\bigr)\bigl(k+\tfrac12\bigr)\Bigr)}_{\text{DCT-IV, }i=0,\dots,M-1}.
+\end{equation}
+The MDCT is the DCT-IV kernel evaluated at $i+M/2$, over twice as many samples. The next subsection uses the symmetries of the DCT-IV kernel to fold the $2M$ samples into $M$.
+
+\subsection{Folding: the MDCT is a DCT-IV of a folded block}\label{sec:fold}
+
+Let $\phi_k(t)=\cos\bigl(\frac\pi M(t+\frac12)(k+\frac12)\bigr)$ for any integer $t$. It has three properties, each a one-line check.
+\begin{align}
+  \phi_k(-1-t) &= \cos\bigl(-\tfrac\pi M(t+\tfrac12)(k+\tfrac12)\bigr) = \phi_k(t)\cmt{(even about $t=-\tfrac12$)}\label{eq:phi1}\\
+  \phi_k(2M-1-t) &= \cos\bigl(2\pi(k+\tfrac12)-\beta\bigr) = \cos\bigl(\pi-\beta\bigr) = -\phi_k(t)\cmt{(odd about $t=M-\tfrac12$)}\label{eq:phi2}\\
+  \phi_k(t+2M) &= \cos\bigl(\beta+2\pi k+\pi\bigr) = -\phi_k(t)\cmt{(antiperiodic, period $2M$)}\label{eq:phi3}
+\end{align}
+where $\beta=\frac\pi M(t+\frac12)(k+\frac12)$ and we used $2\pi(k+\frac12)=2\pi k+\pi$. These are exactly the even/odd boundary conditions of the DCT-IV that we will meet again in \cref{sec:dctfamily}.
+
+Now write the MDCT as $X_k=\sum_{i=0}^{2M-1}z[i]\,\phi_k(i+M/2)$ (dropping $m$) and split the range of $t=i+M/2\in[M/2,\,5M/2)$ into three pieces, so that every $\phi_k$ is evaluated at an index in $[0,M)$:
+\begin{enumerate}[label=\textbf{(\roman*)},leftmargin=*]
+  \item $t\in[M/2,M)$, i.e.\ $i\in[0,M/2)$ (first quarter, call it $a$): already in range. Sample $z[i]$ contributes $+z[i]$ to index $t=i+M/2$.
+  \item $t\in[M,2M)$, i.e.\ $i\in[M/2,3M/2)$ (second and third quarters, $b$ and $c$): use \eqref{eq:phi2}, $\phi_k(t)=-\phi_k(2M-1-t)$, with $2M-1-t = \frac{3M}2-1-i\in[0,M)$. Sample $z[i]$ contributes $-z[i]$ to index $\frac{3M}{2}-1-i$.
+  \item $t\in[2M,5M/2)$, i.e.\ $i\in[3M/2,2M)$ (last quarter, $d$): use \eqref{eq:phi3}, $\phi_k(t)=-\phi_k(t-2M)$, with $t-2M=i-\frac{3M}2\in[0,M/2)$. Sample $z[i]$ contributes $-z[i]$ to index $i-\frac{3M}{2}$.
+\end{enumerate}
+Collect what lands on each index $q\in[0,M)$:
+\begin{itemize}[leftmargin=*]
+  \item $q\in[0,M/2)$: from (iii) with $i=q+\frac{3M}2$, and from (ii) with $i=\frac{3M}2-1-q$ (which lies in the third quarter):
+  \begin{equation}\label{eq:fold1} u_q = -z\bigl[\tfrac{3M}2-1-q\bigr]-z\bigl[\tfrac{3M}2+q\bigr]. \end{equation}
+  \item $q\in[M/2,M)$: from (i) with $i=q-\frac M2$, and from (ii) with $i=\frac{3M}2-1-q$ (second quarter):
+  \begin{equation}\label{eq:fold2} u_q = z\bigl[q-\tfrac M2\bigr]-z\bigl[\tfrac{3M}2-1-q\bigr]. \end{equation}
+\end{itemize}
+Hence
+\begin{equation}\label{eq:mdctdct4}
+  \boxed{\;\mathrm{MDCT}\{z\}[k] = \sum_{q=0}^{M-1}u_q\,\cos\Bigl(\frac\pi M\bigl(q+\tfrac12\bigr)\bigl(k+\tfrac12\bigr)\Bigr) = \mathrm{DCT\text{-}IV}\{u\}[k].\;}
+\end{equation}
+With quarters $z=[a,b,c,d]$ and $(\cdot)_r$ denoting reversal, this is the well-known $u=[-c_r-d,\;a-b_r]$.
+
+\begin{example}[the fold for $M=4$]
+With $z=[z_0,\dots,z_7]$, \eqref{eq:fold1}--\eqref{eq:fold2} give
+\[
+  u_0=-z_5-z_6,\qquad u_1=-z_4-z_7,\qquad u_2=z_0-z_3,\qquad u_3=z_1-z_2.
+\]
+Every output is one addition of two inputs: these are butterflies with no multiplications.
+\end{example}
+
+\subsection{Perfect reconstruction by time-domain aliasing cancellation}\label{sec:tdac}
+
+\paragraph{Lemma: the DCT-IV is its own inverse up to $M/2$.} Let $C$ be the $M\times M$ matrix with $C_{kq}=\cos\bigl(\frac\pi M(q+\frac12)(k+\frac12)\bigr)$. It is symmetric, and $C^2=\frac M2 I$. Proof: by the product-to-sum formula,
+\begin{align}
+  (C^2)_{qq'} &= \sum_{k=0}^{M-1}\cos\Bigl(\tfrac\pi M(k+\tfrac12)(q+\tfrac12)\Bigr)\cos\Bigl(\tfrac\pi M(k+\tfrac12)(q'+\tfrac12)\Bigr)\notag\\
+  &= \frac12\sum_{k}\cos\Bigl(\tfrac\pi M(k+\tfrac12)(q-q')\Bigr)+\frac12\sum_k\cos\Bigl(\tfrac\pi M(k+\tfrac12)(q+q'+1)\Bigr).\notag
+\end{align}
+Define $S(d)=\sum_{k=0}^{M-1}\cos\bigl(\frac{\pi d}{M}(k+\frac12)\bigr)=\Re\sum_k\e^{j\pi d(k+1/2)/M}$. For $d\not\equiv0\pmod{2M}$, sum the geometric series:
+\begin{align}
+  \sum_{k=0}^{M-1}\e^{j\pi d(k+\frac12)/M} &= \e^{j\pi d/2M}\,\frac{1-\e^{j\pi d}}{1-\e^{j\pi d/M}} = \frac{1-(-1)^d}{\e^{-j\pi d/2M}-\e^{j\pi d/2M}} = \frac{1-(-1)^d}{-2j\sin(\pi d/2M)},\notag
+\end{align}
+which is zero for even $d$ and purely imaginary for odd $d$. Either way its real part is zero, so $S(d)=0$. For $d=0$, $S(0)=M$. Now $q-q'\in(-M,M)$ is $\equiv0\pmod{2M}$ only when $q=q'$, and $q+q'+1\in[1,2M-1]$ never is. Hence $(C^2)_{qq'}=\frac M2\delta_{qq'}$.\hfill$\square$
+
+\paragraph{The inverse MDCT unfolds with aliasing.} Define the IMDCT of the coefficients $X$ as $\hat z[i]=\sum_kX_k\,\phi_k(i+M/2)$, $i=0,\dots,2M-1$. Since $X=Cu$, the lemma gives $\sum_kX_k\phi_k(q)=(CX)_q=\frac M2u_q$ for $q\in[0,M)$. For the other indices, use the same three symmetries backwards:
+\begin{itemize}[leftmargin=*]
+  \item $i\in[0,M/2)$: $t=i+\frac M2\in[\frac M2,M)$, so $\hat z[i]=\frac M2u_{i+M/2} = \frac M2\bigl(z[i]-z[M-1-i]\bigr)$ by \eqref{eq:fold2}.
+  \item $i\in[M/2,M)$: $t\in[M,\frac{3M}{2})$, so by \eqref{eq:phi2} $\hat z[i]=-\frac M2u_{3M/2-1-i}$, and $\frac{3M}2-1-i\in[\frac M2,M)$; by \eqref{eq:fold2} this equals $-\frac M2\bigl(z[M-1-i]-z[i]\bigr)=\frac M2\bigl(z[i]-z[M-1-i]\bigr)$.
+  \item $i\in[M,3M/2)$: $t\in[\frac{3M}2,2M)$, so $\hat z[i]=-\frac M2u_{3M/2-1-i}$ with $\frac{3M}2-1-i\in[0,\frac M2)$; by \eqref{eq:fold1} this is $\frac M2\bigl(z[i]+z[3M-1-i]\bigr)$.
+  \item $i\in[3M/2,2M)$: $t\in[2M,\frac{5M}2)$, so by \eqref{eq:phi3} $\hat z[i]=-\frac M2u_{i-3M/2}$; by \eqref{eq:fold1} this is $\frac M2\bigl(z[3M-1-i]+z[i]\bigr)$.
+\end{itemize}
+In summary:
+\begin{equation}\label{eq:imdct}
+  \hat z[i] = \frac M2\times\begin{cases} z[i]-z[M-1-i], & 0\le i<M \quad\text{(first half: minus its own mirror image)},\\[2pt] z[i]+z[3M-1-i], & M\le i<2M \quad\text{(second half: plus its own mirror image)}.\end{cases}
+\end{equation}
+The IMDCT does \emph{not} return the block: each half comes back with a time-reversed copy of itself, subtracted in the first half and added in the second. This is \emph{time-domain aliasing}, the time-domain twin of the frequency-domain aliasing of \cref{sec:alias}.
+
+\paragraph{Overlap-add cancels it.} Window the IMDCT output again and scale by $2/M$: block $m$ produces $o_m[i]=\frac2M\,h[i]\,\hat z_m[i]$, placed at output times $mM+i$ (hop $M$, as in analysis). On the output interval $mM+j$, $j\in[0,M)$, two blocks overlap: the second half of block $m-1$ ($i=M+j$) and the first half of block $m$ ($i=j$). Both blocks see the same input samples there: write $x_j=b_m[j]=b_{m-1}[M+j]$ and $x_{\bar j}=b_m[M-1-j]=b_{m-1}[2M-1-j]$ for a sample and its mirror image within the shared half-block, and recall $z_m[i]=h[i]\,b_m[i]$:
+\begin{align}
+  o_{m-1}[M+j] &= h[M+j]\Bigl(h[M+j]\,x_j + h[2M-1-j]\,x_{\bar j}\Bigr)\notag\\
+  o_m[j] &= h[j]\Bigl(h[j]\,x_j - h[M-1-j]\,x_{\bar j}\Bigr)\notag\\
+  o_{m-1}[M+j]+o_m[j] &= \underbrace{\bigl(h[j]^2+h[M+j]^2\bigr)}_{=1\text{ by \eqref{eq:pb}}}\,x_j\notag\\
+  &\quad+ \underbrace{\bigl(h[M+j]\,h[2M-1-j]-h[j]\,h[M-1-j]\bigr)}_{=0\text{ by symmetry}}\,x_{\bar j}.\label{eq:tdac}
+\end{align}
+The first line is the second case of \eqref{eq:imdct} with $i=M+j$ (note $3M-1-(M+j)=2M-1-j$), the second line is its first case with $i=j$.
+For the second bracket, symmetry $h[2M-1-n]=h[n]$ gives $h[2M-1-j]=h[j]$ and $h[M-1-j]=h[M+j]$, so it is $h[M+j]h[j]-h[j]h[M+j]=0$. The aliased mirror images from the two blocks have opposite signs and equal weights and cancel exactly, and Princen--Bradley makes the remaining gain exactly $1$. Since $x_j=x[mM-2M+1+j]$ is output at time $mM+j$, the reconstruction is the input delayed by $2M-1=L-1$ samples.
+
+\begin{keyresult}[TDAC / MDCT perfect reconstruction]
+With $L=2M$, a symmetric window satisfying Princen--Bradley $h[n]^2+h[n+M]^2=1$, MDCT analysis on 50\%-overlapping windowed blocks and windowed IMDCT plus overlap-add for synthesis, reconstruction is exact. In filter-bank form \eqref{eq:cmfb}--\eqref{eq:cmfbsyn} (the signs $s_k$ appear in both analysis and synthesis and square to $1$; the factors $2\cdot2\cdot\frac M2$ give the gain): $\hat x[n]=2M\,x[n-(2M-1)]$. Numerically, for the example of \cref{sec:ex3d}: error $\val{ExThreeErrPR}$.
+\end{keyresult}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_tdac.pdf}
+\caption{TDAC with $M=16$ and the sine window. Middle: each block's windowed IMDCT contains the signal plus time-reversed copies (odd in the first half, even in the second), so neither block alone looks like the input on the overlap. Bottom: their sum on the overlap equals the input (max error $\val{FigTDACerr}$).}
+\label{fig:tdac}
+\end{figure}
+
+\begin{remark}[longer prototypes, $L=2qM$]
+For $L=2qM$ with $q>1$ (extended lapped transforms, and PR versions of the pseudo-QMF bank), the exact PR condition is due to Koilpillai and Vaidyanathan: with $G_p(z)$ the $2M$ polyphase components of $h$ (see \cref{sec:cmfbpoly}), each pair must be power complementary, $\tilde G_p(z)G_p(z)+\tilde G_{p+M}(z)G_{p+M}(z)=\text{const}$ for $p=0,\dots,M-1$, where $\tilde G(z)=G(1/z)$ for real coefficients. For $q=1$, each $G_p$ is the single tap $h[p]$, and this is exactly Princen--Bradley. We use this result but do not prove it here; see Vaidyanathan, ch.~8.
+\end{remark}
+
+\subsection{The fast structure as a polyphase network}\label{sec:cmfbpoly}
+
+We now redo \cref{sec:derivation1d} for the cosine modulation to see the same three-stage structure (commutator, branch filters, fast transform). Write $c_k[\ell] = 2\cos\bigl(\omega_k(\ell-\frac N2)+\theta_k\bigr)$ so that $h_k[\ell]=h[\ell]\,c_k[\ell]$.
+
+\paragraph{Why $2M$ polyphase components.} In the DFT bank the modulation $\e^{j2\pi k\ell/M}$ is periodic in $\ell$ with period $M$, which is why $M$ components sufficed. The cosine modulation is not:
+\begin{align}
+  c_k[\ell+2M] &= 2\cos\bigl(\omega_k(\ell-\tfrac N2)+\theta_k+2M\omega_k\bigr) = 2\cos\bigl(\omega_k(\ell-\tfrac N2)+\theta_k+(2k+1)\pi\bigr) = -c_k[\ell].
+\end{align}
+It is antiperiodic with period $2M$ (periodic with $4M$). So split $\ell=2Mr+p$ with $p\in[0,2M)$:
+\begin{align}
+  y_k[m] &= \sum_\ell h[\ell]\,c_k[\ell]\,x[mM-\ell]\notag\\
+  &= \sum_{p=0}^{2M-1}\sum_{r} h[2Mr+p]\,\underbrace{c_k[2Mr+p]}_{=(-1)^r c_k[p]}\,x[mM-2Mr-p]\notag\\
+  &= \sum_{p=0}^{2M-1}c_k[p]\;\underbrace{\sum_r(-1)^r h[2Mr+p]\;x[(m-2r)M-p]}_{v_p[m]}.\label{eq:cmfbpoly}
+\end{align}
+Each branch signal $v_p[m]$ is the low-rate stream $x[mM-p]$ filtered by $G_p(-z^2)$ with $G_p(z)=\sum_rh[2Mr+p]z^{-r}$ (the $(-1)^r$ is the $-$, and the step of $2$ in $m$ is the $z^2$). For $p\in[0,M)$ the stream is the familiar commutator output $x_p[m]=x[mM-p]$; for $p=p'+M$ it is $x[mM-p'-M]=x_{p'}[m-1]$, the same stream one low-rate sample later. So:
+\begin{itemize}[leftmargin=*]
+  \item the same $M$-branch commutator as in the DFT bank;
+  \item each commutator branch $p'$ feeds two filters, $G_{p'}(-z^2)$ and $z^{-1}G_{p'+M}(-z^2)$, all at the low rate (total $L$ taps per block of $M$ inputs);
+  \item an $M\times2M$ cosine matrix $[c_k[p]]$ combines the $2M$ branch signals into $M$ outputs.
+\end{itemize}
+The cosine matrix plays the role of the DFT matrix. It factorises as $\pm$ signs $\times$ DCT-IV $\times$ a sparse $\pm1$ folding matrix. For $L=2M$ we derived this explicitly: each branch filter is the single tap $h[p]$, $v_p[m]=h[p]\,x[mM-p]=z_m[2M-1-p]$ (the windowed block, reversed), and \eqref{eq:cmfbmdct} with \eqref{eq:mdctdct4} gives
+\begin{equation}\label{eq:fastcmfb}
+  y_k[m] = 2\,s_k\;\mathrm{DCT\text{-}IV}\bigl\{\mathrm{fold}(z_m)\bigr\}[k].
+\end{equation}
+For general $q$, we verified numerically that the $M\times2M$ matrix $[c_k[p]]$ equals $2\,S\,C\,F$ with $S$ a diagonal sign matrix, $C$ the DCT-IV matrix, and $F$ a folding matrix with exactly two entries $\pm1$ per row, for \val{ExThreeFactorCases}. We also checked the polyphase form \eqref{eq:cmfbpoly} against direct filtering for $M=4$, $q=2$: maximum difference $\val{ExThreeErrGeneralQ}$.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[font=\small,align=center] at (-0.4,0.9) {block $b_m[i]$\\$=x[4m-7+i]$};
+  \node[font=\small,align=center] at (1.4,0.6) {$\times h[i]$};
+  \foreach \i in {0,...,7}{
+    \node[font=\small] (b\i) at (0,{-0.62*\i}) {$b_{\i}$};
+    \node[mix] (w\i) at (1.4,{-0.62*\i}) {$\times$};
+    \node[font=\small] (z\i) at (2.6,{-0.62*\i}) {$z_{\i}$};
+    \draw[sig] (b\i) -- (w\i); \draw[sig] (w\i) -- (z\i);
+  }
+  \foreach \q/\y in {0/-0.9,1/-1.9,2/-2.9,3/-3.9}{
+    \node[draw,circle,inner sep=0pt,minimum size=5mm,fill=white] (u\q) at (5.6,\y) {$+$};
+    \node[font=\small,right=1mm of u\q] (uu\q) {$u_{\q}$};
+  }
+  \draw[thick,red!70!black] (z5.east) -- (u0);
+  \draw[thick,red!70!black] (z6.east) -- (u0);
+  \draw[thick,orange!80!black] (z4.east) -- (u1);
+  \draw[thick,orange!80!black] (z7.east) -- (u1);
+  \draw[thick,blue!70!black] (z0.east) -- (u2);
+  \draw[thick,blue!70!black] (z3.east) -- (u2);
+  \draw[thick,green!50!black] (z1.east) -- (u3);
+  \draw[thick,green!50!black] (z2.east) -- (u3);
+  \node[draw,thick,fill=orange!8,minimum width=2.4cm,minimum height=4.0cm,align=center,font=\small] (D) at (8.4,-2.4) {$4$-point\\DCT-IV\\[3pt]\footnotesize(pre-twiddle,\\\footnotesize 2-point FFT,\\\footnotesize post-twiddle)};
+  \foreach \q/\y in {0/-0.9,1/-1.9,2/-2.9,3/-3.9}{ \draw[sig] (uu\q) -- (7.2,\y); }
+  \foreach \k/\y in {0/-0.9,1/-1.9,2/-2.9,3/-3.9}{
+    \node[mix] (s\k) at (10.4,\y) {$\times$};
+    \draw[sig] (9.6,\y) -- (s\k);
+    \draw[sig] (s\k) -- (11.3,\y) node[right] {$y_{\k}[m]$};
+  }
+  \node[lab] at (10.4,-0.45) {$2s_k$};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror}] (0.9,-4.8) -- (2.9,-4.8) node[midway,below=6pt,lab,align=center]{window\\(polyphase taps)};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror}] (3.2,-4.8) -- (6.2,-4.8) node[midway,below=6pt,lab,align=center]{fold (additions only):\\ $u_0{=}{-}z_5{-}z_6$\\ $u_1{=}{-}z_4{-}z_7$\\ $u_2{=}z_0{-}z_3$\\ $u_3{=}z_1{-}z_2$};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror}] (7.2,-4.8) -- (11.0,-4.8) node[midway,below=6pt,lab,align=center]{fast transform (shared\\by all channels) and signs};
+\end{tikzpicture}
+\caption{Fast 4-channel cosine-modulated bank with $L=8$: the window is the polyphase stage (each of the $2M=8$ branches is one tap), the fold combines branch pairs with butterflies, and one DCT-IV replaces the 4 cosine modulators. Compare with \cref{fig:polyfft}.}
+\label{fig:cmfbfast}
+\end{figure}
+
+\subsection{Computing the DCT-IV with a half-length complex FFT}\label{sec:dct4fft}
+
+Let $M$ be even, $K=M/2$, and
+\[
+  X_k=\sum_{q=0}^{M-1}u_q\cos\Bigl(\frac{\pi}{M}\bigl(q+\tfrac12\bigr)\bigl(k+\tfrac12\bigr)\Bigr).
+\]
+\paragraph{Step 1: split inputs into even and odd indices, outputs likewise.} Every even input index is $q=2r$ and every odd one is $q=M-1-2r$, for $r=0,\dots,K-1$ (since $M$ is even, $M-1-2r$ runs over the odd numbers). Look first at the even outputs $X_{2k}$, and write
+\begin{equation}
+  \varphi_{rk} = \frac{\pi}{M}\Bigl(2r+\frac12\Bigr)\Bigl(2k+\frac12\Bigr).
+\end{equation}
+For $q=2r$ the kernel is $\cos\varphi_{rk}$. For $q=M-1-2r$ we have $q+\frac12=M-(2r+\frac12)$, so
+\begin{align}
+  \cos\Bigl(\frac\pi M\bigl(M-2r-\tfrac12\bigr)\bigl(2k+\tfrac12\bigr)\Bigr) &= \cos\Bigl(\pi\bigl(2k+\tfrac12\bigr)-\varphi_{rk}\Bigr) = \cos\Bigl(\frac\pi2-\varphi_{rk}\Bigr) = \sin\varphi_{rk}.\notag
+\end{align}
+Therefore
+\begin{align}
+  X_{2k} &= \sum_{r=0}^{K-1}\Bigl[u_{2r}\cos\varphi_{rk}+u_{M-1-2r}\sin\varphi_{rk}\Bigr]
+  = \Re\sum_{r=0}^{K-1}\underbrace{\bigl(u_{2r}+j\,u_{M-1-2r}\bigr)}_{v[r]}\,\e^{-j\varphi_{rk}},\label{eq:X2k}
+\end{align}
+using $\Re[(a+jb)(\cos\varphi-j\sin\varphi)]=a\cos\varphi+b\sin\varphi$.
+
+\paragraph{Step 2: the odd outputs come for free.} For $X_{M-1-2k}$ we have $k+\frac12\to M-(2k+\frac12)$ in the kernel. For $q=2r$:
+\begin{align}
+  \cos\Bigl(\frac\pi M\bigl(2r+\tfrac12\bigr)\bigl(M-2k-\tfrac12\bigr)\Bigr) = \cos\Bigl(\pi\bigl(2r+\tfrac12\bigr)-\varphi_{rk}\Bigr) = \sin\varphi_{rk},\notag
+\end{align}
+and for $q=M-1-2r$:
+\begin{align}
+  \cos\Bigl(\frac\pi M\bigl(M-2r-\tfrac12\bigr)\bigl(M-2k-\tfrac12\bigr)\Bigr)
+  &= \cos\Bigl(\pi M - \pi\bigl(2r+\tfrac12\bigr) - \pi\bigl(2k+\tfrac12\bigr) + \varphi_{rk}\Bigr)\notag\\
+  &= \cos\bigl(-\pi+\varphi_{rk}\bigr) = -\cos\varphi_{rk}\cmt{($M$ even)}.\notag
+\end{align}
+So $X_{M-1-2k}=\sum_r\bigl[u_{2r}\sin\varphi_{rk}-u_{M-1-2r}\cos\varphi_{rk}\bigr]$, and since $\Im[(a+jb)(\cos\varphi-j\sin\varphi)]=b\cos\varphi-a\sin\varphi$,
+\begin{equation}\label{eq:Xodd}
+  X_{M-1-2k} = -\Im\sum_{r=0}^{K-1}v[r]\,\e^{-j\varphi_{rk}}.
+\end{equation}
+
+\paragraph{Step 3: the sum is an FFT with twiddles.} Expand the phase:
+\begin{align}
+  \varphi_{rk} &= \frac{\pi}{M}\Bigl(4rk + r + k + \frac14\Bigr) = \frac{2\pi rk}{K} + \frac{\pi r}{M} + \frac{\pi(k+\frac14)}{M}\cmt{($4\pi/M = 2\pi/K$)}.\notag
+\end{align}
+Hence
+\begin{equation}\label{eq:dct4fft}
+  \mathcal C[k] := \sum_{r=0}^{K-1}v[r]\,\e^{-j\varphi_{rk}} = \underbrace{\e^{-j\pi(k+\frac14)/M}}_{\text{post-twiddle}}\;\underbrace{\sum_{r=0}^{K-1}\Bigl(v[r]\,\e^{-j\pi r/M}\Bigr)\e^{-j2\pi rk/K}}_{K\text{-point FFT of the pre-twiddled }v},
+\end{equation}
+and finally $X_{2k}=\Re\,\mathcal C[k]$ and $X_{M-1-2k}=-\Im\,\mathcal C[k]$, $k=0,\dots,K-1$.
+
+\begin{keyresult}[DCT-IV via an $M/2$-point complex FFT]
+\begin{enumerate}[leftmargin=*]
+  \item Pack: $v[r]=u_{2r}+j\,u_{M-1-2r}$, $r=0,\dots,M/2-1$.
+  \item Pre-twiddle: $\tilde v[r]=v[r]\,\e^{-j\pi r/M}$.
+  \item $M/2$-point complex FFT: $V=\mathrm{FFT}\{\tilde v\}$.
+  \item Post-twiddle: $\mathcal C[k]=V[k]\,\e^{-j\pi(k+1/4)/M}$.
+  \item Unpack: $X_{2k}=\Re\,\mathcal C[k]$, $X_{M-1-2k}=-\Im\,\mathcal C[k]$.
+\end{enumerate}
+Cost: $M$ complex twiddle multiplications plus an $M/2$-point FFT, $\frac M4\log_2\frac M2$ complex multiplications: $O(M\log M)$ for $M$ real outputs, the same order as a real-input $M$-point FFT.
+\end{keyresult}
+\input{sec3c_example.tex}

@@ -1,0 +1,193 @@
+\clearpage
+\section{The 2D separable complex polyphase bank for images}\label{sec:dft2d}
+
+\subsection{Images as 2D signals and what 2D frequency means}
+
+A greyscale image is a 2D sequence $x[n_1,n_2]$, with $n_1$ the row index (top to bottom) and $n_2$ the column index (left to right). Its 2D DTFT is
+\begin{equation}
+  X(\e^{j\omega_1},\e^{j\omega_2}) = \sum_{n_1}\sum_{n_2} x[n_1,n_2]\,\e^{-j(\omega_1 n_1+\omega_2 n_2)},
+\end{equation}
+periodic with period $2\pi$ in each of $\omega_1$ and $\omega_2$, so it lives on the square $[-\pi,\pi)^2$. The building block is the 2D complex exponential, and its real part, the \emph{grating}
+\begin{equation}
+  \cos(\omega_1n_1+\omega_2n_2).
+\end{equation}
+It is constant along the lines $\omega_1n_1+\omega_2n_2=\text{const}$, so its stripes run \emph{perpendicular} to the frequency vector $\bm\omega=(\omega_1,\omega_2)$, and it repeats every $2\pi/\|\bm\omega\|$ pixels across the stripes. The frequency vector therefore carries two things a 1D frequency does not have:
+\begin{itemize}
+  \item a \textbf{scale} $\|\bm\omega\|$ (how fine the pattern is), and
+  \item an \textbf{orientation} (the direction of $\bm\omega$).
+\end{itemize}
+For example $\bm\omega=(0,\omega_2)$ varies only left-to-right: vertical stripes. $\bm\omega=(\omega_1,0)$ gives horizontal stripes. $(\omega_0,\omega_0)$ and $(\omega_0,-\omega_0)$ give the two diagonals, and they are \emph{different} points of the 2D spectrum. Keep that last example in mind; it is where the complex and cosine banks will differ.
+
+\subsection{Shift, lowpass, downsample, in 2D}
+
+Every 1D ingredient has a direct 2D version.
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Shift} channel $(k_1,k_2)$ to the origin with a 2D exponential:
+  \begin{equation}
+    \e^{-j2\pi(k_1n_1+k_2n_2)/M} = \e^{-j2\pi k_1n_1/M}\cdot\e^{-j2\pi k_2n_2/M}.
+  \end{equation}
+  Note that the exponent is a \emph{sum} of a term in $n_1$ and a term in $n_2$, so the 2D shift is a product of two 1D shifts. (A term like $\e^{j2\pi f n_1n_2}$, with a \emph{product} of the indices, would be a 2D chirp whose local frequency changes across the image; it is not a frequency shift.)
+  \item \textbf{Lowpass} with the separable prototype $h_2[n_1,n_2]=h[n_1]\,h[n_2]$. Its response factorises,
+  \begin{equation}
+    H_2(\e^{j\omega_1},\e^{j\omega_2}) = \sum_{n_1,n_2}h[n_1]h[n_2]\,\e^{-j(\omega_1n_1+\omega_2n_2)} = H(\e^{j\omega_1})\,H(\e^{j\omega_2}),
+  \end{equation}
+  so its passband is (approximately) the square $|\omega_1|<\pi/M,\ |\omega_2|<\pi/M$.
+  \item \textbf{Downsample} by $M$ in both directions: keep $x[m_1M,m_2M]$. Applying \eqref{eq:decspec} once per dimension,
+  \begin{equation}
+    V(\e^{j\omega_1},\e^{j\omega_2}) = \frac{1}{M^2}\sum_{l_1=0}^{M-1}\sum_{l_2=0}^{M-1}X\!\left(\e^{j(\omega_1-2\pi l_1)/M},\e^{j(\omega_2-2\pi l_2)/M}\right).
+  \end{equation}
+\end{itemize}
+Combining them exactly as in \eqref{eq:naive1d}, the output of channel $(k_1,k_2)$ is
+\begin{equation}\label{eq:naive2d}
+  \boxed{\;y_{k_1k_2}[m_1,m_2] = \sum_{n_1}\sum_{n_2} x[n_1,n_2]\;h[m_1M-n_1]\,h[m_2M-n_2]\;\e^{-j2\pi(k_1n_1+k_2n_2)/M}\;}
+\end{equation}
+for $k_1,k_2\in\{0,\dots,M-1\}$: $M^2$ channels, each $1/M^2$ of the size of the image, so the total number of output samples equals the number of pixels (critical sampling, counting complex numbers).
+
+Channel $(k_1,k_2)$ passes the square of side $2\pi/M$ centred on $(2\pi k_1/M,\,2\pi k_2/M)$, so the $M^2$ channels tile the frequency plane in a grid of squares (\cref{fig:tiling2d}). This is the picture you asked for: the 1D bank slices the frequency \emph{line} into segments, the 2D bank slices the frequency \emph{plane} into rectangles.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  % tiles: centres at multiples of pi/2; draw on [-pi,pi]^2 with unit = pi/4 -> 1cm
+  \def\u{1.0}
+  \foreach \a in {-3,-1,1,3}{\draw[gray] (\a,-4) -- (\a,4); \draw[gray] (-4,\a) -- (4,\a);}
+  \draw[thick] (-4,-4) rectangle (4,4);
+  % labels: k index from centre c in {-2,0,2} (k=0 at 0, k=1 at +2, k=3 at -2, k=2 at +-4)
+  \foreach \kk/\c in {0/0,1/2,3/-2}{
+    \foreach \ll/\d in {0/0,1/2,3/-2}{
+      \node[font=\scriptsize,fill=white,inner sep=1pt] at (\d,\c) {$(\kk,\ll)$};
+    }
+  }
+  \foreach \kk/\c in {0/0,1/2,3/-2}{
+     \node[font=\scriptsize,gray!60!black] at (-3.5,\c) {$(\kk,2)$};
+     \node[font=\scriptsize,gray!60!black] at (3.5,\c) {$(\kk,2)$};
+     \node[font=\scriptsize,gray!60!black] at (\c,-3.6) {$(2,\kk)$};
+     \node[font=\scriptsize,gray!60!black] at (\c,3.6) {$(2,\kk)$};
+  }
+  \foreach \x/\y in {-3.5/-3.6,3.5/-3.6,-3.5/3.6,3.5/3.6} \node[font=\scriptsize,gray!60!black] at (\x,\y) {$(2,2)$};
+  \fill[blue!50,opacity=0.25] (1,1) rectangle (3,3);
+  \fill[blue!50,opacity=0.25] (-3,-3) rectangle (-1,-1);
+  \fill[red!50,opacity=0.25] (1,-3) rectangle (3,-1);
+  \fill[red!50,opacity=0.25] (-3,1) rectangle (-1,3);
+  \begin{scope}[on background layer]
+  \draw[->,thick] (-4.6,0) -- (4.8,0) node[right] {$\omega_2$};
+  \draw[->,thick] (0,-4.6) -- (0,4.8) node[above] {$\omega_1$};
+  \end{scope}
+  \foreach \t/\l in {-4/{-\pi},-2/{-\pi/2},2/{\pi/2},4/{\pi}}{
+    \node[font=\scriptsize,below] at (\t,-4.05) {$\l$};
+    \node[font=\scriptsize,left] at (-4.05,\t) {$\l$};
+  }
+  \node[align=left,font=\small,anchor=west] at (5.4,1.5) {$M=4$: $16$ squares of side $\pi/2$.\\[2pt] Channel $(k_1,k_2)$ is centred on\\ $(\omega_1,\omega_2)=(2\pi k_1/4,\,2\pi k_2/4)$.\\[4pt] Index $2$ sits at $\pm\pi$, so those tiles\\ are split across opposite edges (grey).\\[4pt] {\color{blue!70!black}Blue}: $(1,1)$ and its conjugate $(3,3)$.\\ {\color{red!70!black}Red}: $(1,3)$ and its conjugate $(3,1)$.\\ For real images each pair carries\\ the same information.};
+\end{tikzpicture}
+\caption{The $4\times4$ rectangular tiling of the 2D frequency plane by the separable complex bank. The vertical axis is $\omega_1$ (rows), the horizontal axis $\omega_2$ (columns).}
+\label{fig:tiling2d}
+\end{figure}
+
+\subsection{The 2D polyphase decomposition}\label{sec:poly2d}
+
+We repeat the 1D derivation with two indices. Start from \eqref{eq:naive2d}.
+\begin{align}
+  y_{k_1k_2}[m_1,m_2]
+  &= \sum_{\ell_1,\ell_2} h[\ell_1]h[\ell_2]\;x[m_1M-\ell_1,\,m_2M-\ell_2]\;\e^{-j2\pi\left(k_1(m_1M-\ell_1)+k_2(m_2M-\ell_2)\right)/M}\notag\\
+  &\hspace{6cm}\text{\small\color{black!60}(substitute $\ell_i=m_iM-n_i$, $i=1,2$)}\notag\\
+  &= \sum_{\ell_1,\ell_2} h[\ell_1]h[\ell_2]\;x[m_1M-\ell_1,\,m_2M-\ell_2]\;\underbrace{\e^{-j2\pi(k_1m_1+k_2m_2)}}_{=1}\,\e^{j2\pi(k_1\ell_1+k_2\ell_2)/M}\notag\\
+  &= \sum_{p_1,p_2=0}^{M-1}\ \sum_{r_1,r_2=0}^{R-1} h[r_1M+p_1]\,h[r_2M+p_2]\;x[(m_1-r_1)M-p_1,\,(m_2-r_2)M-p_2]\notag\\
+  &\hspace{4cm}\times\underbrace{\e^{j2\pi(k_1r_1+k_2r_2)}}_{=1}\,\e^{j2\pi(k_1p_1+k_2p_2)/M}\cmt{($\ell_i=r_iM+p_i$)}\notag\\
+  &= \sum_{p_1,p_2=0}^{M-1}\e^{j2\pi(k_1p_1+k_2p_2)/M}\ \underbrace{\sum_{r_1,r_2} e_{p_1p_2}[r_1,r_2]\;x_{p_1p_2}[m_1-r_1,\,m_2-r_2]}_{u_{p_1p_2}[m_1,m_2]}\label{eq:poly2d}
+\end{align}
+with the $M^2$ two-dimensional polyphase components and commutated inputs
+\begin{equation}\label{eq:poly2dcomp}
+  \begin{aligned}
+  e_{p_1p_2}[r_1,r_2] &= h[r_1M+p_1]\,h[r_2M+p_2] = e_{p_1}[r_1]\,e_{p_2}[r_2],\\
+  x_{p_1p_2}[m_1,m_2] &= x[m_1M-p_1,\,m_2M-p_2].
+  \end{aligned}
+\end{equation}
+The outer sum in \eqref{eq:poly2d} is a 2D IDFT over $(p_1,p_2)$:
+\begin{equation}\label{eq:poly2dfft}
+  y_{k_1k_2}[m_1,m_2] = M^2\,\IDFT_{M\times M}\bigl\{u_{p_1p_2}[m_1,m_2]\bigr\}[k_1,k_2].
+\end{equation}
+
+\begin{keyresult}[2D polyphase bank]
+Deal each $M\times M$ block of pixels into $M^2$ branches (pixel $(m_1M-p_1,\,m_2M-p_2)$ goes to branch $(p_1,p_2)$), filter each branch with its own $R\times R$ separable kernel at the low rate, then take one $M\times M$ 2D IFFT across the branches for each output position $(m_1,m_2)$.
+\end{keyresult}
+
+\subsection{Separability: rows first, then columns}\label{sec:separable}
+
+The 2D polyphase form is already efficient, but because everything in \eqref{eq:naive2d} factorises we can do better and, more importantly, reuse the 1D channeliser unchanged. Split the double sum:
+\begin{align}
+  y_{k_1k_2}[m_1,m_2] &= \sum_{n_1} h[m_1M-n_1]\,\e^{-j2\pi k_1n_1/M}\left[\sum_{n_2} x[n_1,n_2]\,h[m_2M-n_2]\,\e^{-j2\pi k_2n_2/M}\right]\notag\\
+  &\hspace{6cm}\text{\small\color{black!60}(the exponential and the kernel factorise)}\notag\\
+  &= \sum_{n_1} h[m_1M-n_1]\,\e^{-j2\pi k_1n_1/M}\;z_{k_2}[n_1,m_2],\label{eq:sep2}
+\end{align}
+where
+\begin{equation}\label{eq:sep1}
+  z_{k_2}[n_1,m_2] = \sum_{n_2} x[n_1,n_2]\,h[m_2M-n_2]\,\e^{-j2\pi k_2n_2/M}.
+\end{equation}
+Compare \eqref{eq:sep1} with \eqref{eq:naive1d}: for a fixed row $n_1$ it is \emph{exactly} the 1D analysis bank applied to that row, viewed as a 1D signal in $n_2$. So:
+\begin{enumerate}[label=\textbf{Stage \arabic*.},leftmargin=*]
+  \item Run the 1D $M$-channel polyphase channeliser on every row. Row $n_1$ produces $M$ sequences $z_{k_2}[n_1,\cdot]$ of length $N_2/M$. Stacking rows gives $M$ intermediate images $z_{k_2}$ of size $N_1\times N_2/M$. Image $z_{k_2}$ holds horizontal band $k_2$ only.
+  \item Now look at \eqref{eq:sep2}: for a fixed $k_2$ and fixed column $m_2$ it is again \eqref{eq:naive1d}, now applied to the column $z_{k_2}[\cdot,m_2]$ as a 1D signal in $n_1$. Run the 1D channeliser on every column of every $z_{k_2}$. Each splits into $M$ images of size $N_1/M\times N_2/M$, indexed by $k_1$.
+\end{enumerate}
+The result is the $M\times M$ array of subbands $y_{k_1k_2}$, identical to \eqref{eq:naive2d}. Since the two sums can be swapped, columns-then-rows gives the same answer. \Cref{fig:sep} shows the data flow.
+
+The connection to \eqref{eq:poly2dfft} is that the $M\times M$ 2D IDFT factorises into 1D IDFTs along each index, and $e_{p_1p_2}=e_{p_1}e_{p_2}$; the separable algorithm simply performs the $p_2$ (row) part of both the filtering and the IDFT before touching the $p_1$ (column) part.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  % input image
+  \draw[thick,fill=black!8] (0,0) rectangle (2.4,2.4);
+  \node[font=\small] at (1.2,1.2) {$x$};
+  \node[font=\scriptsize] at (1.2,-0.3) {$N_1\times N_2$};
+  \foreach \yy in {0.3,0.6,...,2.2} \draw[->,blue!60!black,thin] (0.1,\yy) -- (2.3,\yy);
+  \node[font=\scriptsize,blue!60!black,align=center] at (1.2,2.8) {1D channeliser\\ on every row};
+  \draw[sig] (2.7,1.2) -- (3.5,1.2);
+  % four intermediate images
+  \foreach \k in {0,1,2,3}{
+    \draw[thick,fill=blue!\the\numexpr 6+8*\k\relax] ({3.7+0.65*\k},0) rectangle ({3.7+0.65*\k+0.6},2.4);
+    \node[font=\scriptsize] at ({4.08+0.65*\k},1.2) {$z_{\k}$};
+  }
+  \node[font=\scriptsize,align=center] at (5.0,-0.45) {$4$ images,\\ $N_1\times N_2/4$};
+  \foreach \k in {0,1,2,3} \draw[->,red!60!black,thin] ({3.8+0.65*\k},2.3) -- ({3.8+0.65*\k},0.1);
+  \node[font=\scriptsize,red!60!black,align=center] at (5.0,2.8) {1D channeliser on\\ every column of each};
+  \draw[sig] (6.5,1.2) -- (7.3,1.2);
+  % 4x4 subbands
+  \foreach \a in {0,1,2,3}{\foreach \b in {0,1,2,3}{
+    \draw[thick,fill=orange!\the\numexpr 5+5*\a+3*\b\relax] ({7.5+0.62*\b},{1.86-0.62*\a}) rectangle ({7.5+0.62*\b+0.56},{1.86-0.62*\a+0.56});
+    \node[font=\tiny] at ({7.78+0.62*\b},{2.14-0.62*\a}) {$\a\b$};
+  }}
+  \node[font=\scriptsize,align=center] at (8.7,-0.45) {$16$ subbands $y_{k_1k_2}$,\\ $N_1/4\times N_2/4$ each};
+\end{tikzpicture}
+\caption{Separable processing for $M=4$: the unchanged 1D polyphase channeliser runs along all rows (giving one image per horizontal band $k_2$), then along all columns of each of those (splitting each by vertical band $k_1$).}
+\label{fig:sep}
+\end{figure}
+
+\subsection{Real input: conjugate pairs and redundancy}\label{sec:real2d}
+
+Images are real and so is $h$. Conjugating \eqref{eq:naive2d}:
+\begin{align}
+  \overline{y_{k_1k_2}[m_1,m_2]} &= \sum_{n_1,n_2} x[n_1,n_2]\,h[m_1M-n_1]h[m_2M-n_2]\,\e^{+j2\pi(k_1n_1+k_2n_2)/M}\notag\\
+  &= \sum_{n_1,n_2} x[n_1,n_2]\,h[m_1M-n_1]h[m_2M-n_2]\,\e^{-j2\pi((M-k_1)n_1+(M-k_2)n_2)/M}\notag\\
+  &= y_{\langle -k_1\rangle\langle -k_2\rangle}[m_1,m_2].\label{eq:conj2d}
+\end{align}
+The first line uses that $x$ and $h$ are real (only the exponential gets conjugated); the second inserts $\e^{-j2\pi Mn_i/M}=1$.
+So channel $(k_1,k_2)$ and channel $(\langle-k_1\rangle,\langle-k_2\rangle)$ are complex conjugates, the 2D version of the familiar Hermitian symmetry. Channels with $2k_i\equiv0\pmod M$ in both coordinates are their own partners and are real. For even $M$ these are the four channels with $k_1,k_2\in\{0,M/2\}$.
+
+\paragraph{How much data is that?} Count real numbers per $M\times M$ block of pixels ($M^2$ real inputs):
+\begin{itemize}
+  \item Storing all $M^2$ complex outputs: $2M^2$ real numbers, \emph{twice} the input.
+  \item Keeping one channel from each conjugate pair: $4$ real channels plus $(M^2-4)/2$ complex channels, i.e.\ $4+(M^2-4)=M^2$ real numbers. For $M=4$: $4+6\times2=16$.
+\end{itemize}
+So in terms of storage the complex bank on real data is critically sampled \emph{if} you exploit the symmetry. What you cannot escape is \cref{sec:synth1d}: with critical sampling there is no perfect reconstruction with a good prototype. That, not the data count, is the real reason to switch to cosine modulation for coding.
+
+\paragraph{Using real FFTs.} The same symmetry halves the work:
+\begin{itemize}[leftmargin=*]
+  \item In the row stage the branch outputs $u_p$ are real, and $y_k=\sum_pu_p\e^{j2\pi kp/M}=\overline{\sum_pu_p\e^{-j2\pi kp/M}}$, so one real-input FFT (about half the cost of a complex one) gives channels $k_2=0,\dots,M/2$; the rest are conjugates.
+  \item In the column stage only those $M/2+1$ intermediate images need processing. The remaining subbands follow from \eqref{eq:conj2d}. This roughly halves the dominant (complex) second stage.
+\end{itemize}
+
+\begin{intuition}[what the complex phase buys you]
+The pair $(1,1)$ and $(1,3)$ in \cref{fig:tiling2d} (blue vs red) are mirror images across the $\omega_1$ axis: they correspond to the two diagonal orientations. A complex bank keeps them in different channels, so it is \emph{orientation selective}. As we will see in \cref{sec:cmfb2d}, a real (cosine) bank cannot tell them apart: a real filter's response is symmetric about the origin, and a separable real filter is symmetric about both axes, so each real subband owns four mirror-image tiles and mixes both diagonals.
+\end{intuition}
+
+\input{sec2b_example.tex}

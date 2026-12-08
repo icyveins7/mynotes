@@ -1,0 +1,109 @@
+\subsection{Worked example: 16 channels on a $64\times64$ test image}\label{sec:ex2d}
+
+\paragraph{Set-up.} $M=4$ (so $16$ channels), the same 12-tap prototype as in \cref{sec:ex1d}, and a $64\times64$ image made of four gratings. To avoid edge effects in a small example, the image is treated as periodic (all convolutions are circular). Since every grating frequency is a multiple of $1/64$ cycles/pixel, the image really is periodic, so this changes nothing in the interior. The gratings are chosen so that each falls clearly inside a complex channel and, for use in \cref{sec:cmfb}, exactly on the centre of a cosine channel:
+
+\begin{center}
+\small\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{cccll}
+\toprule
+grating & $A$ & $(f_1,f_2)$ [cycles/pixel] & appearance & complex channels\\
+\midrule
+G1 & $1.0$ & $(1/16,\ 5/16)$ & nearly vertical stripes & $(0,1)$ and $(0,3)$\\
+G2 & $1.0$ & $(3/16,\ 3/16)$ & diagonal \textbackslash & $(1,1)$ and $(3,3)$\\
+G3 & $0.7$ & $(3/16,\,-3/16)$ & diagonal / & $(1,3)$ and $(3,1)$\\
+G4 & $0.5$ & $(7/16,\ 1/16)$ & nearly horizontal, fine & $(2,0)$ (self-conjugate)\\
+\bottomrule
+\end{tabular}
+\end{center}
+\[
+  x[n_1,n_2] = \sum_{i=1}^{4} A_i\cos\bigl(2\pi(f_{1,i}n_1 + f_{2,i}n_2)\bigr).
+\]
+A grating $A\cos(\cdot)$ is two complex exponentials of amplitude $A/2$, at $+\bm f$ and $-\bm f$. The channel of each exponential is found by rounding $Mf_i$ to the nearest integer mod $M$: for G1, $4\times\tfrac1{16}=0.25\to0$ and $4\times\tfrac5{16}=1.25\to1$, so $+\bm f$ is in $(0,1)$ and $-\bm f$ is in $(0,3)$.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/ex2_image_spectrum.pdf}
+\caption{Left: the test image. Right: its 2D spectrum (log scale; the 8 spectral lines are circled) with the $4\times4$ channel grid overlaid. Here $f_1$ increases downwards, matching the image's row axis. Tile labels are $k_1k_2$; index $2$ lies on the edges $f=\pm\tfrac12$.}
+\label{fig:ex2spec}
+\end{figure}
+
+\paragraph{Verification.} The subbands were computed three ways: literally from \eqref{eq:naive2d} (2D mixer, full $12\times12$ 2D convolution, then keep every 4th pixel each way); with the $16$-branch 2D polyphase structure and a $4\times4$ 2D IFFT \eqref{eq:poly2dfft}; and with the separable rows-then-columns 1D channeliser of \cref{sec:separable}. The maximum differences from the naive result are $\val{ExTwoErrPoly}$ (2D polyphase) and $\val{ExTwoErrSep}$ (separable). The conjugate symmetry \eqref{eq:conj2d} holds to $\val{ExTwoErrConj}$, and the four self-conjugate channels have imaginary parts of at most $\val{ExTwoSelfConjImag}$.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/ex2_subbands_dft.pdf}
+\caption{Magnitudes $|y_{k_1k_2}[m_1,m_2]|$ of all 16 subbands, each $16\times16$, on a common colour scale. Row $k_1$, column $k_2$.}
+\label{fig:ex2sub}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\begin{minipage}{0.44\linewidth}\centering\small
+\input{generated/ex2_rms.tex}
+\captionof{table}{RMS value of each subband (bold: $>0.2$).}
+\label{tab:ex2rms}
+\end{minipage}\hfill
+\begin{minipage}{0.5\linewidth}\centering
+\small
+\input{generated/ex2_pred.tex}
+\captionof{table}{Prediction from the prototype response vs measurement.}
+\label{tab:ex2pred}
+\end{minipage}
+\end{table}
+
+\paragraph{Predicting the numbers.} Each exponential of amplitude $A/2$ at offset $(\Delta\omega_1,\Delta\omega_2)$ from its channel centre comes out as a 2D phasor of magnitude $\tfrac A2|H(\e^{j\Delta\omega_1})||H(\e^{j\Delta\omega_2})|$. For G1, G2 and G3 the offsets are $\pm\pi/8$ in each coordinate (e.g.\ G2: $3/16$ vs the centre $4/16$, so $\Delta\omega=-2\pi/16=-\pi/8$), and $|H(\e^{j\pi/8})|=\val{ExTwoHedge}$, so the predicted magnitude is $\tfrac A2\times\val{ExTwoHedge}^2 = \tfrac A2\times\val{ExTwoHedgeSq}$. For G4 both exponentials fall in the self-conjugate channel $(2,0)$; being two different frequencies, their powers add, so the predicted RMS is $\sqrt2\times\tfrac{0.5}{2}\times\val{ExTwoHedgeSq}$. \Cref{tab:ex2pred} compares this with the measurement. The small surplus in some channels is leakage from the other gratings through the wide transition band of the 12-tap prototype; the same leakage is what gives the non-zero entries elsewhere in \cref{tab:ex2rms}.
+
+\paragraph{What to notice.}
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Orientation selectivity.} G2 (diagonal \textbackslash) lights up $(1,1)$ and $(3,3)$; G3 (diagonal /) lights up $(1,3)$ and $(3,1)$. Same scale, opposite orientations, different channels.
+  \item \textbf{Conjugate pairs carry the same thing.} $(0,1)$ and $(0,3)$ have identical RMS, as do $(1,1)$/$(3,3)$ and $(1,3)$/$(3,1)$: for a real image you only need half of the channels.
+  \item \textbf{Subbands are complex envelopes.} Each lit subband in \cref{fig:ex2sub} has an almost constant magnitude, like the constant-envelope tone in \cref{sec:ex1d}. Their real parts (\cref{fig:ex2real}) oscillate: G2 is offset by $(-\pi/8,-\pi/8)$ from the centre of $(1,1)$, and decimation by 4 turns that into a phase step of $-\pi/2$ per subband pixel in each direction.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/ex2_subbands_real.pdf}
+\caption{Real parts of three subbands. The magnitude is nearly constant, the phase rotates according to the grating's offset from the channel centre.}
+\label{fig:ex2real}
+\end{figure}
+
+\subsection{Cost per pixel}\label{sec:cost2d}
+
+Same counting model as \cref{sec:cost1d} (multiplications per input pixel, $L=RM$):
+\begin{enumerate}[label=(\alph*),leftmargin=*]
+  \item \textbf{Naive with a full 2D kernel:} $M^2$ channels, each with a 2D mixer ($1$) and an $L\times L$ kernel at the full rate ($L^2$): $M^2(L^2+1)$.
+  \item \textbf{Naive with a separable kernel:} the $L\times L$ kernel done as $L$ along rows plus $L$ along columns: $M^2(2L+1)$.
+  \item \textbf{2D polyphase + 2D FFT:} branch kernels $R\times R$ for each of $M^2$ branches, i.e.\ $L^2$ multiplications per block of $M^2$ pixels, plus a $4\times4$ (generally $M\times M$) 2D FFT, $\tfrac{M^2}{2}\log_2 M^2 = M^2\log_2M$ per block: $\;L^2/M^2+\log_2M$.
+  \item \textbf{Separable 1D polyphase + FFT, rows then columns:} the row stage costs $L/M+\tfrac12\log_2M$ per input pixel and outputs as many samples as it reads; the column stage costs the same per sample: $\;2L/M+\log_2M$.
+\end{enumerate}
+
+\begin{table}[ht]
+\centering
+\small\setlength{\tabcolsep}{5pt}\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{lcccc}
+\toprule
+ & formula & $M{=}4$, $L{=}12$ & $M{=}8$, $L{=}64$ & $M{=}16$, $L{=}128$\\
+\midrule
+(a) naive, 2D kernel & $M^2(L^2+1)$ & $\val{TwoCostNaiveA}$ & $\val{TwoCostNaiveB}$ & $\val{TwoCostNaiveC}$\\
+(b) naive, separable kernel & $M^2(2L+1)$ & $\val{TwoCostNaiveSepA}$ & $\val{TwoCostNaiveSepB}$ & $\val{TwoCostNaiveSepC}$\\
+(c) 2D polyphase + 2D FFT & $L^2/M^2+\log_2M$ & $\val{TwoCostPolyA}$ & $\val{TwoCostPolyB}$ & $\val{TwoCostPolyC}$\\
+(d) separable polyphase + FFT & $2L/M+\log_2M$ & $\val{TwoCostSepA}$ & $\val{TwoCostSepB}$ & $\val{TwoCostSepC}$\\
+\bottomrule
+\end{tabular}
+\caption{Multiplications per pixel for the 2D complex bank.}
+\label{tab:cost2d}
+\end{table}
+
+Why (d) wins: polyphase removes the $M^2$-fold waste of computing discarded outputs and shares the modulation through the FFT, exactly as in 1D. Separability additionally turns the $R\times R$ branch kernels (cost $R^2=L^2/M^2$) into two 1D passes (cost $2R=2L/M$), the same reason a separable Gaussian blur is cheaper than a 2D one. With the real-input trick of \cref{sec:real2d} the second (column) stage only processes $M/2+1$ of the $M$ intermediate images, and the row stage can use a real FFT; in the counting model above this saves about $19\%$ for $M=4$, $L=12$ and about $27\%$ for $M=16$, $L=128$ (row stage $L/M+\tfrac14\log_2M$, column stage $(\tfrac12+\tfrac1M)(L/M+\tfrac12\log_2M)$).
+
+\subsection{The degenerate case $L=M$: block transforms}\label{sec:blockdft}
+
+Take the shortest possible prototype, the rectangle $h[n]=1$ for $0\le n<M$ (so $R=1$). Then every polyphase component is a single unit tap, $e_p[r]=\delta[r]$, the branch filters disappear, and
+\begin{align}
+  y_k[m] &= \sum_{p=0}^{M-1} x[mM-p]\,\e^{j2\pi kp/M}\cmt{($u_p=x_p$)}\notag\\
+  &= \sum_{i=0}^{M-1} b_m[i]\,\e^{j2\pi k(M-1-i)/M}\cmt{(block $b_m[i]=x[mM-M+1+i]$, $p=M-1-i$)}\notag\\
+  &= \e^{-j2\pi k/M}\sum_{i=0}^{M-1} b_m[i]\,\e^{-j2\pi ki/M} = \e^{-j2\pi k/M}\,\DFT_M\{b_m\}[k].
+\end{align}
+So the filter bank with a rectangular prototype is just the DFT of non-overlapping blocks (up to a fixed phase per channel), and in 2D it is the $M\times M$ block 2D DFT. If you collect coefficient $(k_1,k_2)$ from every block, that collection \emph{is} subband image $y_{k_1k_2}$.
+
+JPEG's $8\times8$ block DCT is the same idea with a real block transform (DCT-II) instead of the DFT: a 64-channel separable bank whose prototype is the length-8 rectangle. The rectangle's frequency response is a Dirichlet kernel with high sidelobes, which is why block transforms leak between channels and show blocking artifacts at high compression. Longer, overlapping prototypes fix this; \cref{sec:cmfb} builds the real-valued version that still allows perfect reconstruction.
