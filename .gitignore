@@ -28,3 +28,4 @@ __pycache__/
 
 # Compiled notes PDF (distributed as a GitHub release asset)
 polyphase_notes.pdf
+anomaly_detection.pdf

@@ -1,0 +1,629 @@
+\chapter{Huber IRLS: robust Whittaker smoothing for background removal}\label{ch:huber}
+
+The method of this chapter estimates the background \(b\) by a smoother that is allowed to ignore sparse outliers, then treats the residual \(r=x-b\) as the anomaly signal. The smoother is the Whittaker--Henderson smoother, made robust by replacing the quadratic data term with Huber's loss and solving the resulting problem by iteratively reweighted least squares.
+
+\section{When to use this method, and the pros and cons}\label{sec:when}
+
+\subsection{Target scenario}
+
+Use this method when all of the following hold.
+\begin{itemize}
+  \item The record is a single 1D series \(x_n\), \(n=0,\dots,N-1\).
+  \item The background \(b^\star\) varies smoothly on a scale of tens to hundreds of samples. A straight line, a slow sinusoid, and a gently drifting baseline are all acceptable.
+  \item The noise is approximately zero-mean Gaussian, with a scale that may be unknown.
+  \item The anomalies are \emph{sparse} relative to the background: they occupy a small fraction of the samples, they come in contiguous stretches, and their shape is unknown. Typical shapes are a narrow spike, a Gaussian bump a few samples to a few tens of samples wide, and a zero-mean oscillation such as a windowed sinusoid or a sinc-like wavelet.
+  \item The anomalies are \emph{narrower} than the smoothing scale \(L_c\) that one is willing to assign to the background. A bump whose width is comparable to \(L_c\) is, from the smoother's point of view, just more background.
+\end{itemize}
+The output of the smoother is a background estimate \(b\). The residual \(r=x-b\) is then scored, pointwise and over windows, as in \cref{sec:detect}.
+
+\subsection{Pros and cons, in concrete terms}
+
+\begin{itemize}
+  \item \textbf{1D-native.} The construction below is for a single series. A 2D image needs a different linear algebra: the 2D Whittaker smoother is a Kronecker sum of the row and column penalties, and the fast solvers go through a DCT diagonalisation (Garcia, 2010). Nothing in this chapter should be applied unchanged to an image by flattening it.
+  \item \textbf{One banded solve per iteration, \(O(N)\) flops.} The ordinary smoother and every IRLS step solve a symmetric pentadiagonal system. A banded Cholesky factorisation of such a system costs \(O(N)\) arithmetic operations, with a tiny constant. A record of length \(10^6\) is routine.
+  \item \textbf{Iterative.} Huber IRLS typically needs on the order of \(5\)--\(15\) solves to reach a visually stable background, and a Tukey finish needs a handful more. Each solve is cheap, so the iteration is rarely the bottleneck; it does mean the estimator is no longer a single linear filter of \(x\).
+  \item \textbf{Convexity of Huber, non-convexity of Tukey.} The Huber loss is convex, so the robust Whittaker problem has a unique minimiser and IRLS converges to it from any start. Tukey's biweight is non-convex: IRLS can stall in a poor local minimum if it is started from a wild initial residual. The practical strategy is therefore Huber to convergence, then Tukey from that warm start.
+  \item \textbf{Assumptions that have to hold.} Anomalies must be sparse enough that a robust scale estimate (MAD of first differences) still sees the noise. The background must be smoother than the anomalies, otherwise the smoother has no way to tell them apart. The noise model is used both to set the Huber threshold and to turn residual energies into \(p\)-values.
+  \item \textbf{Failure modes.} If \(\lambda\) is too small, the smoother follows noise and begins to follow the anomalies, and the residual loses them. If \(\lambda\) is too large, the smoother lags behind genuine background curvature and the residual inherits that lag, which a detector will flag as a long false alarm. An anomaly wider than \(L_c\) is absorbed into \(b\) and disappears from \(r\). A background that itself contains a sharp corner violates the smoothness assumption and produces a residual spike at the corner.
+\end{itemize}
+
+\begin{caution}[sparsity is doing real work]
+The MAD estimator of \cref{sec:params} looks at first differences of \(x\). A handful of spikes barely moves a median. A record in which half the samples are anomalous is a different problem, and this chapter does not solve it.
+\end{caution}
+
+\section{The loss function and the intuition}\label{sec:loss}
+
+\subsection{Ordinary Whittaker smoothing}
+
+The starting point is penalised least squares, the Whittaker smoother:
+\begin{equation}\label{eq:whittaker}
+  J(b) \;=\; \sum_{n=0}^{N-1}(x_n-b_n)^2 \;+\; \lambda\,\|D_2 b\|_2^2.
+\end{equation}
+The first sum is \emph{data fidelity}: it asks \(b\) to stay close to the observations. The second term is a \emph{bendiness} penalty: it asks \(b\) to have small second differences. The scalar \(\lambda>0\) sets the exchange rate between the two. The unknown is the whole vector \(b\in\R^N\).
+
+The second-difference matrix \(D_2\) is the \((N-2)\times N\) matrix whose action is
+\begin{equation}\label{eq:D2action}
+  (D_2 b)_n \;=\; b_n - 2b_{n+1} + b_{n+2},\qquad n=0,\dots,N-3.
+\end{equation}
+Equivalently, the interior second difference centred at sample \(n\) is \(b_{n-1}-2b_n+b_{n+1}\). The two writings differ only by an index shift, and they produce the same Gram matrix \(D_2^T D_2\) up to that shift of the interior. We use \eqref{eq:D2action} in the code, because it makes \(D_2\) a banded Toeplitz matrix with rows \([1,-2,1]\).
+
+\subsection{\texorpdfstring{Why the penalty uses \(D_2\), and why a straight line is free}{Why the penalty uses D2, and why a straight line is free}}
+
+Take a straight line \(b_n=\alpha+\beta n\). Its second difference is
+\begin{align}
+  b_{n-1}-2b_n+b_{n+1}
+  &= \bigl(\alpha+\beta(n-1)\bigr) - 2(\alpha+\beta n) + \bigl(\alpha+\beta(n+1)\bigr)\notag\\
+  &= \alpha + \beta n - \beta - 2\alpha - 2\beta n + \alpha + \beta n + \beta\notag\\
+  &= 0.\label{eq:linezero}
+\end{align}
+Every second difference vanishes, so \(\|D_2 b\|_2^2=0\): a straight line pays \emph{no} bendiness penalty, whatever its slope \(\beta\). The smoother is therefore free to follow a linear trend. That is the right invariance for a background: a drifting baseline is often locally almost linear, and one does not want the penalty to fight the drift.
+
+A quadratic \(b_n=\gamma n^2\) is \emph{not} free:
+\begin{align}
+  b_{n-1}-2b_n+b_{n+1}
+  &= \gamma(n-1)^2 - 2\gamma n^2 + \gamma(n+1)^2\notag\\
+  &= \gamma\bigl(n^2-2n+1 - 2n^2 + n^2+2n+1\bigr)\notag\\
+  &= 2\gamma.\label{eq:quadD2}
+\end{align}
+The second difference of a quadratic is the constant \(2\gamma\), so the penalty grows with the curvature. That is exactly what ``bendiness'' means here.
+
+Now compare with a first-difference penalty \(\|D_1 b\|_2^2\), where \((D_1 b)_n=b_{n+1}-b_n\). On the same straight line,
+\begin{equation}
+  (D_1 b)_n = \beta,
+\end{equation}
+so \(\|D_1 b\|_2^2=(N-1)\beta^2\). A slope is penalised. The minimiser of a first-difference smoother is biased toward a \emph{flat} constant, and a genuine linear drift in the background is treated as something to be removed. For background estimation on a wandering baseline, \(D_2\) is the operator that matches the modelling assumption.
+
+\begin{intuition}[two competing forces]
+Imagine \(b\) as a flexible rod. Data fidelity is a set of springs tying each sample of the rod to the corresponding observation \(x_n\). The penalty \(\lambda\|D_2 b\|_2^2\) is the bending stiffness of the rod. Small \(\lambda\): weak rod, the fit follows every wiggle of \(x\). Large \(\lambda\): stiff rod, the fit ignores wiggles and also ignores genuine curvature. The straight-line calculation says the rod is happy to tilt; it only resists being bent.
+\end{intuition}
+
+\subsection{Normal equations, derived line by line}
+
+Write \eqref{eq:whittaker} in matrix form:
+\begin{equation}
+  J(b) = (x-b)^T(x-b) + \lambda\, b^T D_2^T D_2\, b.
+\end{equation}
+Expand the quadratic:
+\begin{align}
+  J(b)
+  &= x^T x - 2x^T b + b^T b + \lambda\, b^T K b,
+  \cmt{\(K:=D_2^T D_2\)}\\
+  &= x^T x - 2x^T b + b^T(I+\lambda K)b.
+\end{align}
+Differentiate with respect to the vector \(b\). The gradient of \(x^T b\) is \(x\), and the gradient of \(b^T A b\) for symmetric \(A\) is \(2Ab\), so
+\begin{align}
+  \nabla_b J(b)
+  &= -2x + 2(I+\lambda K)b.\label{eq:gradJ}
+\end{align}
+Set the gradient to zero:
+\begin{align}
+  -2x + 2(I+\lambda K)b &= 0\notag\\
+  (I+\lambda K)b &= x\notag\\
+  \bigl(I + \lambda D_2^T D_2\bigr)b &= x.\label{eq:normal}
+\end{align}
+The Hessian is \(2(I+\lambda K)\). The matrix \(K=D_2^T D_2\) is positive semi-definite, and \(I+\lambda K\) is positive definite for every \(\lambda\ge 0\), so the critical point is the unique global minimiser.
+
+\begin{keyresult}[ordinary Whittaker smoother]
+The unique minimiser of \eqref{eq:whittaker} is the solution of the linear system
+\[
+  \bigl(I + \lambda D_2^T D_2\bigr)b = x.
+\]
+No iteration is required. The smoother is a linear function of \(x\).
+\end{keyresult}
+
+\subsection{\texorpdfstring{The pentadiagonal structure \([1,-4,6,-4,1]\)}{The pentadiagonal structure [1, -4, 6, -4, 1]}}
+
+The Gram matrix \(K=D_2^T D_2\) is symmetric and pentadiagonal: only the main diagonal and the two neighbouring diagonals on each side can be nonzero, because each row of \(D_2\) touches three consecutive samples and \(K_{ij}\) is the inner product of columns \(i\) and \(j\) of \(D_2\).
+
+To see the interior stencil, apply \(D_2\) and then \(D_2^T\). From \eqref{eq:D2action},
+\begin{equation}
+  (D_2 b)_m = b_m - 2b_{m+1} + b_{m+2}.
+\end{equation}
+The adjoint acts as
+\begin{equation}\label{eq:D2T}
+  (D_2^T v)_n = v_n - 2v_{n-1} + v_{n-2},
+\end{equation}
+with the convention that \(v_m=0\) for \(m\) outside \(\{0,\dots,N-3\}\). (Check: \(\langle D_2 b,\, v\rangle = \sum_m (b_m-2b_{m+1}+b_{m+2})v_m\), and collecting the coefficient of \(b_n\) produces \eqref{eq:D2T}.) Therefore, at an interior index \(n\) far enough from the ends that no boundary convention fires,
+\begin{align}
+  (K b)_n
+  &= (D_2 b)_n - 2(D_2 b)_{n-1} + (D_2 b)_{n-2}\notag\\
+  &= \bigl(b_n - 2b_{n+1} + b_{n+2}\bigr)
+     - 2\bigl(b_{n-1} - 2b_n + b_{n+1}\bigr)
+     + \bigl(b_{n-2} - 2b_{n-1} + b_n\bigr)\notag\\
+  &= b_n - 2b_{n+1} + b_{n+2}
+     - 2b_{n-1} + 4b_n - 2b_{n+1}
+     + b_{n-2} - 2b_{n-1} + b_n\notag\\
+  &= b_{n-2} - 4b_{n-1} + 6b_n - 4b_{n+1} + b_{n+2}.\label{eq:stencil}
+\end{align}
+The interior rows of \(K\) are therefore the stencil \([1,-4,6,-4,1]\). The first two and last two rows are shorter, because \(D_2\) has no rows hanging off the ends of the record. For \(N=4\) the whole matrix is small enough to write out; it appears in \cref{sec:ex1}.
+
+The system matrix \(A=I+\lambda K\) is pentadiagonal as well: adding \(I\) only changes the main diagonal.
+
+\subsection{\texorpdfstring{Why a banded Cholesky solve costs \(O(N)\) flops}{Why a banded Cholesky solve costs O(N) flops}}
+
+A symmetric positive-definite pentadiagonal matrix admits a Cholesky factorisation \(A=LL^T\) in which \(L\) is lower triangular with only three nonzero diagonals: \(L_{i,i}\), \(L_{i,i-1}\) and \(L_{i,i-2}\). The recurrences are the usual Cholesky formulae, truncated to those three bands. For each of the \(N\) columns one computes a constant number of multiplications and one square root, so the factorisation costs \(O(N)\) flops. The subsequent forward and back substitutions are likewise \(O(N)\). A dense Cholesky factorisation of the same matrix would cost \(O(N^3)\), and even forming \(A\) as a dense array would cost \(O(N^2)\) storage. The banded solve is the reason Whittaker smoothing scales to long records.
+
+The scripts that accompany these notes implement that banded factorisation and check it against a dense solve. On well-scaled systems the two agree to about \(10^{-13}\) or better; the self-test reports the actual discrepancies.
+
+\subsection{Frequency response, and the cutoff wavelength}
+
+On a long record, away from the ends, the smoother is a linear shift-invariant filter, and its frequency response can be read off from the normal equations. The second-difference operator \eqref{eq:D2action} has discrete-time frequency response
+\begin{align}
+  D_2(\omega)
+  &= 1 - 2\e^{-j\omega} + \e^{-2j\omega}\notag\\
+  &= \e^{-j\omega}\bigl(\e^{j\omega} - 2 + \e^{-j\omega}\bigr)\notag\\
+  &= \e^{-j\omega}\,(2\cos\omega - 2).\label{eq:D2freq}
+\end{align}
+The complex prefactor has modulus one, so
+\begin{equation}
+  \bigl|D_2(\omega)\bigr| = 2-2\cos\omega,
+  \qquad
+  \bigl|D_2(\omega)\bigr|^2 = (2-2\cos\omega)^2.
+\end{equation}
+The operator \(D_2^T D_2\) therefore multiplies the Fourier mode \(\e^{j\omega n}\) by \((2-2\cos\omega)^2\), and the normal equations \eqref{eq:normal} become, mode by mode,
+\begin{equation}\label{eq:Homega}
+  H(\omega) \;=\; \frac{1}{1+\lambda(2-2\cos\omega)^2}.
+\end{equation}
+A constant (\(\omega=0\)) has \(2-2\cos 0=0\), so \(H(0)=1\): the smoother preserves DC exactly. High frequencies are attenuated.
+
+For small \(\omega\), expand \(\cos\omega=1-\omega^2/2+\omega^4/24+O(\omega^6)\):
+\begin{align}
+  2-2\cos\omega
+  &= 2\Bigl(\frac{\omega^2}{2}-\frac{\omega^4}{24}+O(\omega^6)\Bigr)
+  = \omega^2 - \frac{\omega^4}{12}+O(\omega^6),\notag\\
+  (2-2\cos\omega)^2
+  &= \omega^4 + O(\omega^6).
+\end{align}
+Hence the small-frequency approximation
+\begin{equation}\label{eq:Happrox}
+  H(\omega) \;\approx\; \frac{1}{1+\lambda\omega^4}.
+\end{equation}
+The half-power cutoff is the frequency \(\omega_c\) at which \(H(\omega_c)=\tfrac12\), i.e.\ \(\lambda\omega_c^4\approx 1\), so \(\omega_c\approx\lambda^{-1/4}\). The corresponding wavelength in samples is \(L_c=2\pi/\omega_c\), which rearranges to the working rule
+\begin{equation}\label{eq:Lc}
+  \lambda \;\approx\; \Bigl(\frac{L_c}{2\pi}\Bigr)^4.
+\end{equation}
+Wavelengths much longer than \(L_c\) pass almost unchanged; wavelengths much shorter than \(L_c\) are suppressed. For the three values used in the figures below, the approximation is already accurate: with \(L_c=\val{ExTwoLc}\) one has \(\lambda=\val{FigLamNinety}\) and \(H(2\pi/L_c)=\val{FigHcutNinety}\).
+
+\begin{remark}[finite records]
+The response \eqref{eq:Homega} is exact for a bi-infinite record, and a good approximation in the interior of a long finite record. Near the ends the shorter rows of \(K\) change the local response. For detection one usually inspects the interior, or pads the record.
+\end{remark}
+
+\subsection{\texorpdfstring{What happens as \(\lambda\) is increased or decreased}{What happens as lambda is increased or decreased}}
+
+\Cref{fig:lambda} shows the same record fitted by Huber IRLS at three values of \(\lambda\), with the residuals beside the fits. The record is the realistic example of \cref{sec:ex2}: a smoothly curving background, Gaussian noise, and three anomalies.
+
+\begin{itemize}
+  \item \textbf{\(\lambda\) too small} (\(L_c=\val{ExTwoLcSmall}\), \(\lambda=\val{ExTwoLamSmall}\)). The rod is too flexible. The fit follows noise, and it follows the Gaussian bump, which is then missing from the residual. The clean-background RMSE of the Huber fit rises to \(\val{ExTwoRmseSmall}\). Detection loses the bump.
+  \item \textbf{\(\lambda\) well chosen} (\(L_c=\val{ExTwoLc}\), \(\lambda=\val{ExTwoLam}\)). The fit tracks the background curvature and ignores the anomalies. The residual shows the spike, the bump and the oscillation on a noise floor of the right scale. Clean-background RMSE: \(\val{ExTwoRmseGood}\).
+  \item \textbf{\(\lambda\) too large} (\(L_c=\val{ExTwoLcLarge}\), \(\lambda=\val{ExTwoLamLarge}\)). The rod is too stiff. The fit lags behind the trough of the background, and the residual inherits a slow wave of amplitude comparable to the anomalies. A detector that thresholds the residual will fire along that wave: false alarms caused by leftover background, not by noise. Clean-background RMSE: \(\val{ExTwoRmseLarge}\).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_lambda.pdf}
+\caption{Effect of \(\lambda\) on the Huber background fit (left) and the residual (right), for the record of \cref{sec:ex2}. Top: \(L_c=\val{ExTwoLcSmall}\) overfits noise and absorbs the bump. Middle: \(L_c=\val{ExTwoLc}\) tracks the background and leaves all three anomalies in the residual. Bottom: \(L_c=\val{ExTwoLcLarge}\) lags the trough and writes the leftover curvature into the residual.}
+\label{fig:lambda}
+\end{figure}
+
+The practical reading of \eqref{eq:Lc} is therefore: choose \(L_c\) longer than the anomalies one wants to keep in the residual, and shorter than the background features one wants the smoother to follow. \Cref{sec:params} adds two data-driven alternatives.
+
+\subsection{\texorpdfstring{Why \(\ell_2\) data fidelity breaks down on anomalies}{Why ell2 data fidelity breaks down on anomalies}}
+
+The quadratic penalty \((x_n-b_n)^2\) grows without bound, and its derivative \(2(b_n-x_n)\) grows linearly with the residual. A single large observation therefore pulls the fit toward itself with a force proportional to how far away it is. On the length-4 record of \cref{sec:ex1}, a spike of \(+10\) lifts the ordinary Whittaker fit at the spike from the true background value \(3\) to \(\val{ExOneBLTwo}\), a pull of \(\val{ExOnePullL}\). The residual at the spike is then smaller than the spike, and the neighbouring samples are dragged as well, because the bendiness penalty transmits the pull along the rod.
+
+\Cref{fig:compare} shows the same effect on the realistic record: the ordinary \(\ell_2\) fit is visibly lifted into the Gaussian bump (pull \(\val{ExTwoBumpPullL}\) at the bump centre). Once the background estimate has absorbed part of the anomaly, the residual understates it, and a threshold on \(r\) becomes less sensitive.
+
+\begin{intuition}[quadratic pull]
+A quadratic loss treats a residual of \(10\sigma\) as one hundred times as expensive as a residual of \(\sigma\). The optimiser will spend a lot of bendiness budget to reduce that \(10\sigma\) residual. Robust losses refuse that bargain: beyond a threshold, making the residual a little smaller is worth only a bounded amount of pull.
+\end{intuition}
+
+\section{\texorpdfstring{From \(\ell_2\) to Huber loss and IRLS}{From ell2 to Huber loss and IRLS}}\label{sec:huber}
+
+\subsection{The Huber loss}
+
+Huber's loss with threshold \(\delta>0\) is the function
+\begin{equation}\label{eq:huber}
+  \rho_\delta(r)
+  \;=\;
+  \begin{cases}
+    \tfrac12 r^2, & |r|\le\delta,\\[2pt]
+    \delta\bigl(|r|-\tfrac12\delta\bigr), & |r|>\delta.
+  \end{cases}
+\end{equation}
+Inside \([-\delta,\delta]\) it is the usual quadratic (scaled by \(\tfrac12\), so that its derivative is \(r\)). Outside, it grows only linearly. The robust Whittaker objective replaces the data term of \eqref{eq:whittaker} by a sum of Huber losses, and keeps the same bendiness penalty:
+\begin{equation}\label{eq:Jhuber}
+  J_{\mathrm{Huber}}(b)
+  \;=\;
+  \sum_{n=0}^{N-1}\rho_\delta(x_n-b_n)
+  \;+\;
+  \frac\lambda2\,\|D_2 b\|_2^2.
+\end{equation}
+The factor \(\tfrac12\) in front of the penalty is the bookkeeping that makes the quadratic regime of \eqref{eq:Jhuber} identical to half of \eqref{eq:whittaker}: when every residual satisfies \(|x_n-b_n|\le\delta\), one has \(\rho_\delta(r)=\tfrac12 r^2\), so
+\[
+  J_{\mathrm{Huber}}(b)
+  = \tfrac12\sum_n(x_n-b_n)^2 + \tfrac\lambda2\|D_2 b\|_2^2
+  = \tfrac12 J(b),
+\]
+and the two objectives have the same minimiser.
+
+\subsection{\texorpdfstring{Continuity of \(\rho_\delta\) and of \(\rho_\delta'\) at \(|r|=\delta\)}{Continuity of the Huber loss and its derivative at the threshold}}
+
+Evaluate both pieces at \(r=\delta\):
+\begin{align}
+  \tfrac12\delta^2
+  &\qquad\text{(quadratic piece)},\\
+  \delta\bigl(\delta-\tfrac12\delta\bigr)
+  &= \delta\cdot\tfrac12\delta
+  = \tfrac12\delta^2
+  \qquad\text{(linear piece)}.
+\end{align}
+The two values agree, so \(\rho_\delta\) is continuous at \(r=\delta\). The same calculation with \(r=-\delta\) uses \(|r|=\delta\) and gives the same equality. Differentiating,
+\begin{equation}\label{eq:psi}
+  \psi_\delta(r) \;:=\; \rho_\delta'(r)
+  \;=\;
+  \begin{cases}
+    r, & |r|\le\delta,\\
+    \delta\,\operatorname{sign}(r), & |r|>\delta.
+  \end{cases}
+\end{equation}
+At \(r=\delta\) the left derivative is \(\delta\) and the right derivative is \(\delta\), so \(\psi_\delta\) is continuous as well. (The second derivative jumps, which does not affect the IRLS construction below.)
+
+\subsection{The influence function is bounded}
+
+The function \(\psi_\delta\) is the \emph{influence function} of the Huber loss: it is the pull that a residual of size \(r\) exerts on the fit. For the quadratic loss the influence is \(r\) itself, unbounded. For Huber,
+\begin{equation}
+  \bigl|\psi_\delta(r)\bigr| \;\le\; \delta
+  \qquad\text{for every }r.
+\end{equation}
+A residual of \(100\delta\) pulls no harder than a residual of \(\delta\). That is the precise sense in which a single spike cannot drag the background without limit.
+
+\Cref{fig:loss} plots \(\rho_\delta\) and the IRLS weights derived from it, together with the Tukey curves of the next subsection.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_loss_weights.pdf}
+\caption{Left: quadratic, Huber and Tukey losses on the standard Gaussian scale \(\sigma=1\), with the \(95\%\)-efficiency constants \(\delta=1.345\) and \(c=4.685\). Right: the corresponding IRLS weights \(w(r)=\psi(r)/r\). Huber weights decay as \(\delta/|r|\) and stay positive; Tukey weights reach exact zero at \(|r|=c\).}
+\label{fig:loss}
+\end{figure}
+
+\subsection{\texorpdfstring{IRLS, derived from \(\nabla_b J_{\mathrm{Huber}}(b)=0\)}{IRLS, derived from the stationarity condition}}
+
+Differentiate \eqref{eq:Jhuber} with respect to \(b_n\). The residual is \(r_n=x_n-b_n\), so \(\partial r_n/\partial b_n=-1\), and
+\begin{align}
+  \frac{\partial}{\partial b_n}J_{\mathrm{Huber}}(b)
+  &= -\psi_\delta(x_n-b_n) + \lambda\,(D_2^T D_2 b)_n.
+\end{align}
+Set the gradient to zero:
+\begin{equation}\label{eq:stat}
+  \psi_\delta(x_n-b_n) \;=\; \lambda\,(K b)_n,\qquad n=0,\dots,N-1.
+\end{equation}
+The identity \(\psi_\delta(r)=w(r)\,r\) with
+\begin{equation}\label{eq:huberw}
+  w(r) \;=\; \min\Bigl(1,\,\frac{\delta}{|r|}\Bigr)
+\end{equation}
+(and \(w(0)=1\)) rewrites the left-hand side as a weighted residual. Let \(W=\diag(w_0,\dots,w_{N-1})\) with \(w_n=w(x_n-b_n)\). Then \eqref{eq:stat} is
+\begin{equation}
+  W(x-b) = \lambda K b,
+\end{equation}
+or
+\begin{equation}\label{eq:weighted}
+  \bigl(W + \lambda D_2^T D_2\bigr)b = W x.
+\end{equation}
+The weights depend on \(b\), which is what we are solving for, so \eqref{eq:weighted} is not a linear system. Iteratively reweighted least squares freezes the weights at the current residual and solves:
+\begin{enumerate}[label=\textbf{Step \arabic*.}]
+  \item Start from the ordinary Whittaker fit \(b^{(0)}\), the solution of \eqref{eq:normal}.
+  \item Form residuals \(r_n^{(k)}=x_n-b_n^{(k)}\) and weights \(w_n^{(k)}=\min\bigl(1,\,\delta/|r_n^{(k)}|\bigr)\).
+  \item Solve the weighted pentadiagonal system
+  \begin{equation}\label{eq:irls}
+    \bigl(W^{(k)} + \lambda D_2^T D_2\bigr)b^{(k+1)} = W^{(k)} x.
+  \end{equation}
+  \item Repeat until \(\|b^{(k+1)}-b^{(k)}\|_\infty\) is below a tolerance.
+\end{enumerate}
+Each step is an ordinary weighted Whittaker smoother, still \(O(N)\). Because \(J_{\mathrm{Huber}}\) is convex and \(\psi_\delta\) is Lipschitz, the iteration converges to the unique minimiser.
+
+\begin{keyresult}[Huber IRLS update]
+Given current residuals \(r^{(k)}=x-b^{(k)}\), set \(w_n^{(k)}=\min(1,\delta/|r_n^{(k)}|)\) and solve
+\[
+  \bigl(W^{(k)} + \lambda D_2^T D_2\bigr)b^{(k+1)} = W^{(k)} x.
+\]
+Samples with small residuals keep weight \(1\) and are treated as ordinary least-squares data. Samples with large residuals are down-weighted in proportion to \(\delta/|r|\).
+\end{keyresult}
+
+\subsection{Tukey's biweight, and the Huber-then-Tukey strategy}
+
+Huber's influence is bounded, and it is never zero: a huge residual still pulls with force \(\delta\). Tukey's biweight (bisquare) drives the weight of a large residual to exact zero. With cutoff \(c>0\),
+\begin{equation}\label{eq:tukeyw}
+  w_n
+  \;=\;
+  \Bigl(1-\bigl(r_n/c\bigr)^2\Bigr)^2
+  \mathbf 1_{|r_n|<c}.
+\end{equation}
+The corresponding influence function is \(\psi(r)=r\,w(r)\) for \(|r|<c\) and \(\psi(r)=0\) for \(|r|\ge c\). A sample more than \(c\) away from the current fit is ignored completely.
+
+The Tukey objective is not convex. IRLS started from the ordinary Whittaker fit can lock onto a wrong background if the initial residuals of inliers are already large. The practical strategy used in these notes is:
+\begin{enumerate}[label=\textbf{\arabic*.}]
+  \item run Huber IRLS to convergence, which is safe because the problem is convex;
+  \item switch the weight function to \eqref{eq:tukeyw} and continue IRLS from the Huber solution.
+\end{enumerate}
+On the length-4 example, Huber leaves a pull of \(\val{ExOnePullH}\) at the spike, and the Tukey finish removes it entirely. On the realistic record, the bump pull drops from \(\val{ExTwoBumpPullH}\) after Huber to \(\val{ExTwoBumpPullT}\) after Tukey.
+
+\section{\texorpdfstring{Choosing the parameters \(\hat\sigma\), \(\delta\) and \(\lambda\)}{Choosing the parameters sigma-hat, delta and lambda}}\label{sec:params}
+
+\subsection{Robust noise scale from the MAD of first differences}
+
+The Huber threshold has to be set in units of the noise scale \(\sigma\), and \(\sigma\) has to be estimated from a record that still contains the background and the anomalies. The sample standard deviation of \(x\) is useless: the background inflates it. The median absolute deviation of \(x\) itself is likewise inflated by a wandering background.
+
+First differences remove a locally constant background, and they nearly remove a slowly varying one. Write \(\Delta x_n=x_{n+1}-x_n\). If \(b^\star\) is slowly varying then \(\Delta b^\star_n\approx 0\), and if the anomalies are sparse then most differences see only noise:
+\begin{equation}
+  \Delta x_n \;\approx\; \varepsilon_{n+1}-\varepsilon_n.
+\end{equation}
+If \(\varepsilon_n\) are i.i.d.\ \(\mathcal N(0,\sigma^2)\), the difference of two independent copies is \(\mathcal N(0,2\sigma^2)\):
+\begin{equation}\label{eq:sqrt2}
+  \Var(\varepsilon_{n+1}-\varepsilon_n)
+  = \Var(\varepsilon_{n+1})+\Var(\varepsilon_n)
+  = 2\sigma^2,
+\end{equation}
+so the standard deviation of \(\Delta x_n\) is \(\sigma\sqrt{2}\). That is the origin of the factor \(\sqrt{2}\).
+
+The median absolute deviation of a centred Gaussian has to be converted back to a standard deviation. Let \(Z\sim\mathcal N(0,1)\) and let \(m=\median(|Z|)\). Then \(P(|Z|\le m)=\tfrac12\), so
+\begin{align}
+  P(-m\le Z\le m) &= \tfrac12,\notag\\
+  \Phi(m)-\Phi(-m) &= \tfrac12,\notag\\
+  2\Phi(m)-1 &= \tfrac12,\notag\\
+  \Phi(m) &= \tfrac34,\notag\\
+  m &= \Phi^{-1}(3/4) \approx 0.6745.\label{eq:madnorm}
+\end{align}
+For \(Y\sim\mathcal N(0,\tau^2)\) one has \(\median(|Y|)=\tau\cdot 0.6745\). Applying this to \(\Delta x_n\) with \(\tau=\sigma\sqrt{2}\) gives \(\median(|\Delta x|)\approx 0.6745\,\sigma\sqrt{2}\), and therefore
+\begin{equation}\label{eq:madsigma}
+  \hat\sigma
+  \;=\;
+  \frac{\median\bigl(|\Delta x|\bigr)}{0.6745\,\sqrt{2}}.
+\end{equation}
+On the realistic record of \cref{sec:ex2} the true noise scale is \(\val{ExTwoSigmaTrue}\) and \eqref{eq:madsigma} returns \(\hat\sigma=\val{ExTwoSigmaHat}\). On the length-4 toy record the same formula returns \(\val{ExOneMad}\), because the spike dominates the three first differences; that is why the toy example uses a prescribed \(\delta\) rather than an estimated one.
+
+\begin{remark}[why the median]
+The median of \(|\Delta x|\) ignores a minority of large differences. A spike produces two large first differences (into the spike and out of it). As long as those are a small fraction of the \(N-1\) differences, the median stays with the noise.
+\end{remark}
+
+\subsection{\texorpdfstring{Automatic \(\delta\) and \(c\) for \(95\%\) Gaussian efficiency}{Automatic delta and c for 95 percent Gaussian efficiency}}
+
+Huber's threshold is conventionally written \(\delta=k\hat\sigma\). The constant \(k=1.345\) is the value at which the Huber location estimator has \(95\%\) asymptotic efficiency when the data really are Gaussian: one loses \(5\%\) efficiency relative to the sample mean, and in exchange one gets a bounded influence function. Tukey's cutoff \(c=4.685\,\hat\sigma\) is the analogous \(95\%\) choice for the biweight. In these notes we therefore set
+\begin{equation}\label{eq:delta}
+  \delta = 1.345\,\hat\sigma,
+  \qquad
+  c = 4.685\,\hat\sigma,
+\end{equation}
+once \(\hat\sigma\) has been computed from \eqref{eq:madsigma}, \emph{before} any background removal. On the realistic record this gives \(\delta=\val{ExTwoDelta}\) and \(c=\val{ExTwoC}\).
+
+\subsection{\texorpdfstring{Choosing \(\lambda\)}{Choosing lambda}}
+
+Three rules are used in practice, and they answer slightly different questions.
+
+\paragraph{Cutoff-wavelength rule.} Pick the longest anomaly width one wants to keep in the residual, pick a background scale one wants the smoother to follow, and choose \(L_c\) between them. Then set \(\lambda\) by \eqref{eq:Lc}. For the realistic record the background has structure on a scale of about \(190\) samples and the bump is about \(15\) samples wide, so \(L_c=\val{ExTwoLc}\) sits in between and gives \(\lambda=\val{ExTwoLam}\).
+
+\paragraph{Morozov's discrepancy principle.} If the smoother is doing its job, the residuals on inlier samples should look like the noise: their RMS should be about \(\hat\sigma\). If \(\lambda\) is too small the smoother eats noise and the inlier RMS falls below \(\hat\sigma\). If \(\lambda\) is too large the residual contains leftover background and the RMS rises above \(\hat\sigma\). Morozov's rule is to choose the \(\lambda\) at which the inlier residual RMS matches \(\hat\sigma\). Scanning a logarithmic grid on the realistic record and stopping at the first \(\lambda\) whose Huber inlier RMS reaches \(\hat\sigma\) returns \(\lambda=\val{ExTwoMorozovLam}\) (\(L_c\approx\val{ExTwoMorozovLc}\)), in the same regime as the cutoff rule.
+
+\paragraph{Generalised cross-validation.} For the ordinary linear smoother \(b=H_\lambda x\) with \(H_\lambda=(I+\lambda K)^{-1}\), the GCV score is
+\begin{equation}\label{eq:gcv}
+  \operatorname{GCV}(\lambda)
+  \;=\;
+  \frac{\|x-H_\lambda x\|_2^2/N}{\bigl(1-\tr(H_\lambda)/N\bigr)^2}.
+\end{equation}
+The numerator is the residual mean square; the denominator penalises smoothers that fit too many degrees of freedom. On a clean record (background plus noise, no anomalies) GCV on the realistic example selects \(L_c\approx\val{ExTwoGcvCleanLc}\). On the contaminated record the same ordinary GCV selects \(L_c\approx\val{ExTwoGcvLc}\): the anomalies inflate the residual of a stiff smoother, and GCV responds by making \(\lambda\) small enough to fit them. Ordinary GCV is therefore unsafe in the presence of anomalies. A robust variant freezes the Huber weights at convergence and scores the weighted smoother; on the same record that search returns \(L_c\approx\val{ExTwoRgcvLc}\).
+
+\begin{caution}[GCV and anomalies]
+Use ordinary GCV to choose \(\lambda\) only after the anomalies have been removed or down-weighted. On the raw contaminated record it will try to fit the anomalies.
+\end{caution}
+
+\section{From residual to anomaly detection}\label{sec:detect}
+
+After the robust smoother has produced \(b\), form the residual \(r=x-b\). Under the null that no anomaly is present and the background has been removed, one has \(r_n\approx\varepsilon_n\), so \(r_n/\hat\sigma\) is approximately standard normal.
+
+\subsection{Pointwise scores}
+
+The simplest score is the standardised residual \(|r_n|/\hat\sigma\). A threshold at \(3\) or \(4\) flags isolated spikes. On the realistic record the Tukey residual reaches \(\val{ExTwoZSpike}\) at the spike, \(\val{ExTwoZBump}\) at the bump, and \(\val{ExTwoZOscMax}\) at the oscillation peak, while a quiet stretch stays below \(\val{ExTwoZQuiet}\). Pointwise scoring is enough for a tall spike. It is weaker for a zero-mean oscillation, whose samples spend part of each cycle near zero, and it ignores the fact that a bump occupies many consecutive samples of moderate size.
+
+\subsection{\texorpdfstring{Multi-scale \(\chi^2\) energy}{Multi-scale chi-squared energy}}
+
+If \(r_k/\hat\sigma\) are i.i.d.\ standard normal, the window energy
+\begin{equation}\label{eq:energy}
+  E(n,L)
+  \;=\;
+  \sum_{k=n}^{n+L-1}\Bigl(\frac{r_k}{\hat\sigma}\Bigr)^2
+\end{equation}
+is distributed as \(\chi^2_L\) under the null. A one-sided bump produces a run of positive residuals and a large \(E(n,L)\) when \(L\) matches the bump width. A zero-mean oscillation produces residuals of both signs; squaring removes the sign, and the energy over a window that covers a few cycles is large even though individual samples near the zero crossings are small.
+
+The \(p\)-value of a window is the chi-squared survival function \(p=\mathbb P(\chi^2_L\ge E(n,L))\). The figures report \(-\log_{10} p\), so a value of \(3\) means \(p=10^{-3}\).
+
+Dyadic lengths \(L=1,2,4,\dots\) are enough to catch anomalies of unknown duration without scanning every integer \(L\). All of the window energies at a fixed \(L\) are obtained from one prefix-sum array
+\begin{equation}
+  S_0=0,\qquad
+  S_{m}=\sum_{k=0}^{m-1}(r_k/\hat\sigma)^2,
+\end{equation}
+via \(E(n,L)=S_{n+L}-S_n\). The whole multi-scale scan is therefore \(O(N\log N)\) after the residual is known, and in practice much cheaper than the smoother that produced the residual.
+
+\Cref{fig:detect} shows the Tukey residual of the realistic record and the heatmap of \(-\log_{10} p\). The spike is strongest at \(L=\val{ExTwoBestLSpike}\) (\(-\log_{10} p=\val{ExTwoBestNlpSpike}\)). The bump is strongest at \(L=\val{ExTwoBestLBump}\) (\(-\log_{10} p=\val{ExTwoBestNlpBump}\)). The oscillation is strongest at \(L=\val{ExTwoBestLOsc}\) (\(-\log_{10} p=\val{ExTwoBestNlpOsc}\)). A quiet stretch, scored at scales \(L\le 32\), stays at \(-\log_{10} p\le\val{ExTwoNlpQuiet}\). Large windows that overlap an anomaly light up as well, which is the correct behaviour of an energy detector and the reason the heatmap spreads horizontally at the top.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_detect.pdf}
+\caption{Tukey residual of the realistic record, with \(\pm 3\hat\sigma\) guides, and the multi-scale \(-\log_{10} p\) heatmap of the window energy \(E(n,L)\). The spike, the bump and the zero-mean oscillation each produce a clear detection, at a scale that matches their duration.}
+\label{fig:detect}
+\end{figure}
+
+A concrete default threshold is \(-\log_{10} p > 4\), i.e.\ \(p<10^{-4}\). On this record that cut sits well above the quiet-stretch scores of \cref{fig:detect} and well below the three anomaly peaks. Overlapping windows that all clear the cut are merged into one event by taking the union of their sample ranges. A stricter cut (larger \(-\log_{10} p\)) reduces false alarms and can miss a weak oscillation; a looser cut does the opposite. The scores themselves, and the residual that feeds them, are fully determined by the pipeline of \cref{sec:pseudo}.
+
+\section{Worked examples}\label{sec:examples}
+
+\subsection{Example 1: a length-4 record, traced by hand}\label{sec:ex1}
+
+Take \(N=4\),
+\begin{equation}
+  x = \begin{bmatrix}1\\2\\13\\4\end{bmatrix},
+\end{equation}
+which is the straight-line background \([1,2,3,4]^T\) plus a spike of \(+10\) at index \(2\). Set \(\lambda=\val{ExOneLam}\) and \(\delta=\val{ExOneDelta}\). (The MAD formula is not useful on four samples with a spike; see \cref{sec:params}.) For the Tukey finish we use the same \(95\%\)-efficiency ratio as in \eqref{eq:delta},
+\[
+  c = \frac{4.685}{1.345}\,\delta = \val{ExOneCTukey}.
+\]
+
+The second-difference matrix is \(2\times 4\):
+\begin{equation}
+  D_2
+  =
+  \input{generated/ex1_D2.tex}
+\end{equation}
+and the Gram matrix is
+\begin{equation}
+  D_2^T D_2
+  =
+  \input{generated/ex1_K.tex}
+\end{equation}
+The two interior-looking rows already show the boundary stencils: row \(0\) is \([1,-2,1,0]\), row \(1\) is \([-2,5,-4,1]\). With \(\lambda=10\),
+\begin{equation}
+  I+10\,D_2^T D_2
+  =
+  \input{generated/ex1_A.tex}
+\end{equation}
+Solving \((I+10 K)b=x\) gives the ordinary Whittaker fit
+\begin{equation}
+  b^{(\ell_2)}
+  =
+  \begin{bmatrix}
+    \val{ExOneBL0}\\ \val{ExOneBL1}\\ \val{ExOneBL2}\\ \val{ExOneBL3}
+  \end{bmatrix}.
+\end{equation}
+The spike has pulled \(b_2\) from \(3\) to \(\val{ExOneBLTwo}\), and it has dragged \(b_1\) and \(b_3\) upward as well. The banded solve and the dense solve agree to \(\val{ExOneNormalErr}\).
+
+Huber IRLS starts from this \(\ell_2\) fit (iteration \(0\)). The residuals and weights at that start are
+\begin{align*}
+  r^{(0)}
+  &=
+  \bigl(\val{ExOneRL0},\;
+        \val{ExOneRL1},\;
+        \val{ExOneRL2},\;
+        \val{ExOneRL3}\bigr),\\
+  w^{(0)}
+  &=
+  \bigl(\val{ExOneWzero0},\;
+        \val{ExOneWzero1},\;
+        \val{ExOneWzero2},\;
+        \val{ExOneWzero3}\bigr).
+\end{align*}
+The first reweighted solve uses the right-hand side \(W^{(0)}x\), whose entries are \(\val{ExOneWXzero0}\), \(\val{ExOneWXzero1}\), \(\val{ExOneWXzero2}\), \(\val{ExOneWXzero3}\). The full Huber iteration is in \cref{tab:huberiters}; it converges in \(\val{ExOneHuberIters}\) steps to
+\begin{equation}
+  b^{(\mathrm{Huber})}
+  =
+  \begin{bmatrix}
+    \val{ExOneBH0}\\ \val{ExOneBH1}\\ \val{ExOneBH2}\\ \val{ExOneBH3}
+  \end{bmatrix}.
+\end{equation}
+The pull at the spike has dropped from \(\val{ExOnePullL}\) to \(\val{ExOnePullH}\). The spike weight has fallen to \(\val{ExOneWH2}\), and the residual at the spike is \(\val{ExOneRH2}\): most of the \(+10\) is now visible in \(r\).
+
+\begin{table}[ht]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\resizebox{\linewidth}{!}{\input{generated/ex1_huber_iters.tex}}
+\caption{Huber IRLS on the length-4 record, \(\lambda=10\), \(\delta=1\). Iteration \(0\) is the ordinary \(\ell_2\) Whittaker fit. The spike weight \(w_2\) drops quickly; the fit converges by iteration \(\val{ExOneHuberIters}\).}
+\label{tab:huberiters}
+\end{table}
+
+The Tukey finish starts from the Huber solution. Its iteration is in \cref{tab:tukeyiters}. After one reweighted solve the fit is exactly the true background \([1,2,3,4]^T\), the spike weight is \(0\), and the residual at the spike is exactly \(10\).
+
+\begin{table}[ht]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\resizebox{\linewidth}{!}{\input{generated/ex1_tukey_iters.tex}}
+\caption{Tukey IRLS warm-started from the Huber solution, with \(c=\val{ExOneCTukey}\). One solve recovers the straight-line background exactly.}
+\label{tab:tukeyiters}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex1_compare.tex}
+\caption{Length-4 fits compared with the true background. The last column is the pull at the spike.}
+\label{tab:ex1compare}
+\end{table}
+
+\begin{example}[reading the length-4 numbers]
+The ordinary smoother has no way to know that \(x_2=13\) is a spike rather than a sharp piece of background, so it compromises: the rod bends toward \(13\) and the neighbours follow. Huber reduces the spike's weight from \(1\) to about \(0.10\) and the compromise moves most of the way back. Tukey sets that weight to zero, after which the remaining three samples lie on a straight line, \(D_2 b=0\), and the penalty is perfectly happy with \(b=[1,2,3,4]^T\).
+\end{example}
+
+\subsection{Example 2: a realistic 1D record}\label{sec:ex2}
+
+The second example is a record of \(N=\val{ExTwoN}\) samples. The true background is a smooth curve
+\[
+  b_n^\star
+  = 2 + 1.1\sin(2\pi n/420) + 0.55\sin(2\pi n/190+0.4) + 0.0012\, n.
+\]
+Independent Gaussian noise of scale \(\sigma=\val{ExTwoSigmaTrue}\) is added, together with three anomalies:
+\begin{itemize}
+  \item a narrow spike of height \(1.55\) at \(n=\val{ExTwoSpikeAt}\);
+  \item a Gaussian bump of height \(1.20\) and standard deviation \(6\) samples, centred at \(n=\val{ExTwoBumpAt}\);
+  \item a zero-mean windowed sinusoid of amplitude \(0.70\) and period \(12\) samples, centred at \(n=\val{ExTwoOscAt}\).
+\end{itemize}
+The MAD estimator \eqref{eq:madsigma} returns \(\hat\sigma=\val{ExTwoSigmaHat}\), so \(\delta=\val{ExTwoDelta}\) and \(c=\val{ExTwoC}\). The cutoff rule with \(L_c=\val{ExTwoLc}\) gives \(\lambda=\val{ExTwoLam}\). Huber IRLS converges in \(\val{ExTwoHuberIters}\) iterations; the Tukey finish takes \(\val{ExTwoTukeyIters}\) further iterations.
+
+\Cref{fig:compare} shows the raw record, the ordinary \(\ell_2\) fit, the Huber fit and the Huber-then-Tukey fit. The \(\ell_2\) fit is lifted into the bump by \(\val{ExTwoBumpPullL}\). Huber reduces that pull to \(\val{ExTwoBumpPullH}\). Tukey reduces it to \(\val{ExTwoBumpPullT}\). On the samples away from the three anomalies, the three smoothers have similar RMSE against \(b^\star\) (\(\val{ExTwoRmseLtwo}\), \(\val{ExTwoRmseHuber}\), \(\val{ExTwoRmseTukey}\)): robustness is paid for on the anomalies, and costs little on the clean stretches.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_compare.pdf}
+\caption{Realistic record of \cref{sec:ex2}. From top to bottom: raw signal and true background; ordinary \(\ell_2\) Whittaker fit, pulled into the bump; Huber IRLS; Huber-then-Tukey. Vertical guides mark the three anomaly centres.}
+\label{fig:compare}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex2_pulls.tex}
+\caption{Background pull \(b_n-b_n^\star\) at the three anomaly locations, and the Tukey standardised residual. A large pull means the anomaly has been absorbed into the background estimate.}
+\label{tab:pulls}
+\end{table}
+
+The detection scores computed from the Tukey residual are the ones quoted in \cref{sec:detect} and shown in \cref{fig:detect}. All three anomaly types are visible, each at the dyadic scale that matches its duration.
+
+\section{Pseudocode and references}\label{sec:pseudo}
+
+\subsection{The full pipeline}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: robust Whittaker background removal and multi-scale residual scoring}]
+\small
+\textbf{Input:} series \(x_0,\dots,x_{N-1}\); cutoff wavelength \(L_c\).\\
+\textbf{Output:} background \(b\), residual \(r\), scale \(\hat\sigma\), scores \(E(n,L)\) and \(p\)-values.
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item First differences: \(\Delta x_n \leftarrow x_{n+1}-x_n\) for \(n=0,\dots,N-2\).
+  \item Noise scale: \(\hat\sigma \leftarrow \median(|\Delta x|) / (0.6745\sqrt{2})\).
+  \item Thresholds: \(\delta \leftarrow 1.345\,\hat\sigma\) and \(c \leftarrow 4.685\,\hat\sigma\).
+  \item Smoothing parameter: \(\lambda \leftarrow (L_c/2\pi)^4\) (or Morozov / robust GCV).
+  \item Build the pentadiagonal bands of \(K=D_2^T D_2\).
+  \item Ordinary start: solve \((I+\lambda K)b=x\) by banded Cholesky.
+  \item Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty\) is below tolerance:
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(r\leftarrow x-b\);
+      \item \(w_n\leftarrow\min(1,\delta/|r_n|)\), with \(w_n=1\) if \(r_n=0\);
+      \item solve \((\diag(w)+\lambda K)b^{\mathrm{new}}=w\odot x\) by banded Cholesky;
+      \item \(b\leftarrow b^{\mathrm{new}}\).
+    \end{itemize}
+  \item Tukey finish, warm-started from the Huber solution, same loop with
+    \(w_n\leftarrow(1-(r_n/c)^2)^2\) if \(|r_n|<c\) and \(w_n\leftarrow 0\) otherwise.
+  \item Residual: \(r\leftarrow x-b\).
+  \item Prefix sums: \(S_0\leftarrow 0\) and \(S_m\leftarrow S_{m-1}+(r_{m-1}/\hat\sigma)^2\) for \(m=1,\dots,N\).
+  \item For each dyadic length \(L=1,2,4,\dots\) with \(L\le N\), and each start \(n=0,\dots,N-L\):
+    \(E(n,L)\leftarrow S_{n+L}-S_n\) and \(p(n,L)\leftarrow\mathbb P(\chi^2_L\ge E(n,L))\).
+\end{enumerate}
+\end{tcolorbox}
+
+The banded solve is the one described in \cref{sec:loss}: form \(A=\diag(w)+\lambda K\), factor \(A=LL^T\) with a three-band lower factor, then forward- and back-substitute. Each solve is \(O(N)\). The prefix-sum scan never rebuilds a window sum from scratch.
+
+\subsection{Where to read more}
+
+\begin{itemize}
+  \item P.\,J.~Huber, \enquote{Robust estimation of a location parameter}, \emph{Annals of Mathematical Statistics} 35(1), 1964. The original Huber loss and the minimax location problem.
+  \item P.\,H.~C.~Eilers, \enquote{A perfect smoother}, \emph{Analytical Chemistry} 75(14), 2003. Whittaker smoothing as penalised least squares, including the banded solver and the choice of \(\lambda\).
+  \item V.~Mazet, C.~Carteret, D.~Brie, J.~Idier and B.~Humbert, \enquote{Background removal from spectra by designing and minimising a non-quadratic cost function}, \emph{Chemometrics and Intelligent Laboratory Systems} 76(2), 2005. Robust and asymmetric costs for spectroscopic backgrounds, of which Huber Whittaker smoothing is a close relative.
+  \item D.~Garcia, \enquote{Robust smoothing of gridded data in one and higher dimensions with missing values}, \emph{Computational Statistics \& Data Analysis} 54(4), 2010. Whittaker smoothing in 1D and 2D, DCT solvers, missing values, and a robust iteratively reweighted variant.
+\end{itemize}
+
+\subsection*{About the numbers}
+All numerical values, tables and data figures in this chapter are generated by the Python scripts shipped with the source (\texttt{scripts/}); see \texttt{README.md}. Each script checks the banded solver against a dense solve and writes the results into \texttt{generated/}, which the \LaTeX{} source includes.

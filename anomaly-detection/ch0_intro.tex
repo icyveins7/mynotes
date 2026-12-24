@@ -1,0 +1,51 @@
+\chapter{Introduction}\label{ch:intro}
+
+\section{The problem these notes address}
+
+A one-dimensional recording \(x_n\), \(n=0,\dots,N-1\), is modelled throughout as
+\begin{equation}\label{eq:model}
+  x_n \;=\; b_n^\star \;+\; a_n \;+\; \varepsilon_n,
+\end{equation}
+with three pieces that play very different roles.
+\begin{itemize}
+  \item \(b_n^\star\) is a \emph{background} that may wander: a slowly drifting baseline, a smooth instrumental response, a diurnal trend. It is not assumed constant, and it is not assumed to be a straight line. It is assumed to be \emph{smoother} than the anomalies we care about.
+  \item \(\varepsilon_n\) is additive noise. The working model is zero-mean Gaussian, \(\varepsilon_n\sim\mathcal N(0,\sigma^2)\), independent across \(n\). The scale \(\sigma\) is unknown and has to be estimated from the same record.
+  \item \(a_n\) is the \emph{anomaly}: zero on most of the record, and nonzero on one or more contiguous stretches whose shape and duration are unknown. A narrow spike, a wider Gaussian bump, and a zero-mean oscillation (a few cycles of a windowed sinusoid, or a sinc-like wavelet) are all in scope.
+\end{itemize}
+The detection task is to flag the stretches where \(a_n\) is present, after the background has been removed and the noise scale has been estimated.
+
+Template cross-correlation is the right tool when the anomaly shape is known: one correlates \(x\) against a matched filter and thresholds the output. These notes treat the complementary case, in which the shape is \emph{not} known in advance. A spike, a bump and an oscillation do not share a template, and a detector that assumes one of them will miss the others. The methods collected here therefore work from generic structural assumptions --- sparsity of the anomalous stretches, smoothness of the background, and a noise model --- rather than from a waveform library.
+
+Machine-learning detectors (autoencoders, learned residual models, and so on) are outside the scope of this book. Every chapter is a classical, inspectable procedure whose assumptions can be written down and whose failure modes can be demonstrated on a plot.
+
+\section{How each chapter is organised}
+
+Each subsequent chapter covers one method. The opening section is always the same:
+\begin{enumerate}[label=\textbf{\arabic*.}]
+  \item \textbf{When to use this method, and the pros and cons.} The target scenario, the assumptions that have to hold, the cost (dimension, iteration, asymptotics), and the ways the method fails.
+\end{enumerate}
+The rest of the chapter derives the method. Derivations are written in steps, with the justification of each line on the right. Numerical values quoted in the text are produced by the Python scripts in \texttt{scripts/} and inserted through the macros in \texttt{generated/}. Figures are likewise generated, so rerunning \texttt{python3 make\_all.py} and recompiling keeps the notes and the code in agreement.
+
+\Cref{ch:huber} is the first method: robust Whittaker smoothing by Huber iteratively reweighted least squares (IRLS), with a Tukey finish, used as a background estimator whose residual is then scored for anomalies.
+
+\section{Notation used across chapters}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{>{$}l<{$}p{11.2cm}}
+\toprule
+x_n & observed sample, \(n=0,\dots,N-1\); also written as the vector \(x\in\R^N\)\\
+b_n & estimated background; \(b^\star\) is the unknown true background\\
+r_n & residual \(x_n-b_n\)\\
+\varepsilon_n & noise, modelled as \(\mathcal N(0,\sigma^2)\)\\
+\hat\sigma & robust estimate of \(\sigma\)\\
+D_1,\,D_2 & first- and second-difference matrices\\
+\lambda & Whittaker smoothing parameter\\
+L_c & cutoff wavelength associated with \(\lambda\), in samples\\
+\delta & Huber threshold\\
+c & Tukey (bisquare) cutoff\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Indices in the notes are 0-based, matching the Python scripts. A sum \(\sum_{n=0}^{N-1}\) therefore runs over every sample of the record.

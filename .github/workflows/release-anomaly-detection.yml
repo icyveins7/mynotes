@@ -1,0 +1,55 @@
+# Build anomaly_detection.pdf and publish it on a GitHub release.
+# Tag push:  git tag anomaly-detection-v1 && git push origin anomaly-detection-v1
+# Manual:    Actions tab → Run workflow (uploads the PDF artifact; a release
+#             is created only when the run's ref is a anomaly-detection-v* tag).
+
+name: Release anomaly detection notes
+
+on:
+  push:
+    tags:
+      - "anomaly-detection-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile anomaly detection notes
+        uses: xu-cheng/latex-action@v4
+        with:
+          root_file: anomaly_detection.tex
+          working_directory: anomaly-detection
+          # latexmk -pdf runs pdflatex and repeats until the TOC, hyperref,
+          # and cleveref labels settle. This document takes three passes.
+          # figures/ and generated/ are already committed, so there is no Python step.
+          # The image is a full TeX Live, which covers the preamble:
+          # scrreprt (koma-script), lmodern, geometry, amsmath, amssymb, amsthm,
+          # mathtools, bm, microtype, xcolor, graphicx, booktabs, enumitem,
+          # csquotes, caption, float, tcolorbox, tikz, hyperref, cleveref.
+          args: -pdf -file-line-error -halt-on-error -interaction=nonstopmode
+
+      - name: Upload PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anomaly_detection
+          path: anomaly-detection/anomaly_detection.pdf
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'anomaly-detection-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Anomaly detection notes ${{ github.ref_name }}
+          files: anomaly-detection/anomaly_detection.pdf
+          fail_on_unmatched_files: true
+          body: |
+            Compiled lecture notes for anomaly detection (${{ github.ref_name }}).
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
