@@ -9,20 +9,25 @@ from texout import Macros, save, mat_tex, vec_tex, r, ir, sci
 
 mac = Macros('ex0')
 
-# ---- 3x3 triangular worked example
+# ---- 3x3 triangular worked example: A = L U, then Ly = b and Ux = y
 L = np.array([[1.0, 0.0, 0.0],
               [2.0, 1.0, 0.0],
               [3.0, 2.0, 1.0]])
-A = L @ L.T
+U = np.array([[1.0, 2.0, 3.0],
+              [0.0, 1.0, 2.0],
+              [0.0, 0.0, 1.0]])
+A = L @ U
 x_true = np.array([1.0, 1.0, 1.0])
 b = A @ x_true
 y = forward_sub(L, b)
-x = backward_sub(L.T, y)
+x = backward_sub(U, y)
+assert np.array_equal(A, L @ U)
 assert np.array_equal(y, [6.0, 3.0, 1.0])
 assert np.array_equal(x, x_true)
+assert np.array_equal(A @ x, b)
 
 save('ex0_L.tex', mat_tex(L) + '\n')
-save('ex0_LT.tex', mat_tex(L.T) + '\n')
+save('ex0_U.tex', mat_tex(U) + '\n')
 save('ex0_A.tex', mat_tex(A) + '\n')
 save('ex0_b.tex', vec_tex(b) + '\n')
 save('ex0_y.tex', vec_tex(y) + '\n')
@@ -30,21 +35,31 @@ save('ex0_x.tex', vec_tex(x) + '\n')
 
 for i in range(3):
     mac.add(f'PrelimL{i+1}{i+1}', ir(L[i, i]))
+    mac.add(f'PrelimU{i+1}{i+1}', ir(U[i, i]))
     mac.add(f'PrelimB{i+1}', ir(b[i]))
     mac.add(f'PrelimY{i+1}', ir(y[i]))
     mac.add(f'PrelimX{i+1}', ir(x[i]))
+    mac.add(f'PrelimA{i+1}1', ir(A[i, 0]))
+    mac.add(f'PrelimA{i+1}2', ir(A[i, 1]))
+    mac.add(f'PrelimA{i+1}3', ir(A[i, 2]))
 mac.add('PrelimLTwentyOne', ir(L[1, 0]))
 mac.add('PrelimLThirtyOne', ir(L[2, 0]))
 mac.add('PrelimLThirtyTwo', ir(L[2, 1]))
+mac.add('PrelimUTwelve', ir(U[0, 1]))
+mac.add('PrelimUThirteen', ir(U[0, 2]))
+mac.add('PrelimUTwentyThree', ir(U[1, 2]))
 
 # forward-substitution arithmetic traces
 mac.add('PrelimFwdYone', ir(b[0] / L[0, 0]))
 mac.add('PrelimFwdYtwoNum', ir(b[1] - L[1, 0] * y[0]))
 mac.add('PrelimFwdYthreeNum', ir(b[2] - L[2, 0] * y[0] - L[2, 1] * y[1]))
-# backward
-mac.add('PrelimBwdXthree', ir(y[2] / L[2, 2]))
-mac.add('PrelimBwdXtwoNum', ir(y[1] - L[2, 1] * x[2]))
-mac.add('PrelimBwdXoneNum', ir(y[0] - L[1, 0] * x[1] - L[2, 0] * x[2]))
+# backward substitution against the upper-triangular factor U
+mac.add('PrelimBwdXthree', ir(y[2] / U[2, 2]))
+mac.add('PrelimBwdXtwoNum', ir(y[1] - U[1, 2] * x[2]))
+mac.add('PrelimBwdXoneNum', ir(y[0] - U[0, 1] * x[1] - U[0, 2] * x[2]))
+# verification A x = b
+for i in range(3):
+    mac.add(f'PrelimAx{i+1}', ir((A @ x)[i]))
 
 # ---- SPD diagnostics on a 2x2 used in the contour figure
 Aspd = np.array([[2.0, 0.4], [0.4, 1.0]])
