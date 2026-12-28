@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.linalg import (
     cholesky as scipy_cholesky, cholesky_banded as scipy_cholesky_banded,
-    cho_solve_banded,
+    cho_solve_banded, solveh_banded,
 )
 from mm import (
     random_spd, cholesky_unblocked, cholesky_blocked, cholesky_banded,
@@ -104,6 +104,36 @@ for N, lam in [(4, 1.0), (6, 1.0), (8, 10.0), (31, 25.0), (64, 0.3), (120, 4.0)]
     # pack/unpack round trip on the lower triangle of A
     e_pack = np.max(np.abs(unpack_lower_band(ab) - A))
     check(f'pack/unpack N={N}', e_pack == 0.0, f'max |diff|={e_pack:.2e}')
+
+# ---- solveh_banded vs notes banded solve and numpy
+# p=2 (ab.shape[0]==3) exercises LAPACK dpbsv; p=1 (ab.shape[0]==2) exercises dptsv.
+for N, lam in [(6, 1.0), (31, 25.0), (64, 0.3), (120, 4.0)]:
+    A = whittaker_matrix(N, lam)
+    b = rng.standard_normal(N)
+    x_b, _, _ = cholesky_banded_solve(A, b, p=2)
+    x_np = np.linalg.solve(A, b)
+    ab = pack_lower_band(A, p=2)
+    check(f'pentadiagonal packed rows N={N}', ab.shape[0] == 3, f'shape={ab.shape}')
+    x_sh = solveh_banded(ab, b, lower=True)
+    e_notes = np.max(np.abs(x_sh - x_b))
+    e_np = np.max(np.abs(x_sh - x_np))
+    check(f'solveh_banded vs banded solve p=2 N={N}', e_notes < TOL, f'max |diff|={e_notes:.2e}')
+    check(f'solveh_banded vs numpy p=2 N={N}', e_np < TOL, f'max |diff|={e_np:.2e}')
+
+for n in (4, 8, 31, 64, 120):
+    # Diagonally dominant SPD tridiagonal: 4 on the diagonal, -1 on the off-diagonals.
+    A = np.diag(np.full(n, 4.0))
+    A += np.diag(np.full(n - 1, -1.0), 1) + np.diag(np.full(n - 1, -1.0), -1)
+    b = rng.standard_normal(n)
+    x_b, _, _ = cholesky_banded_solve(A, b, p=1)
+    x_np = np.linalg.solve(A, b)
+    ab = pack_lower_band(A, p=1)
+    check(f'tridiagonal packed rows n={n}', ab.shape[0] == 2, f'shape={ab.shape}')
+    x_sh = solveh_banded(ab, b, lower=True)
+    e_notes = np.max(np.abs(x_sh - x_b))
+    e_np = np.max(np.abs(x_sh - x_np))
+    check(f'solveh_banded vs banded solve p=1 n={n}', e_notes < TOL, f'max |diff|={e_notes:.2e}')
+    check(f'solveh_banded vs numpy p=1 n={n}', e_np < TOL, f'max |diff|={e_np:.2e}')
 
 # worked 6x6 pentadiagonal solve is exact
 L6 = np.array([

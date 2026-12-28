@@ -907,7 +907,7 @@ in 0-based array indexing. Equivalently, in the 1-based indexing of the notes an
 \]
 Row \(1\) of the packed array holds the diagonal, row \(2\) holds the first subdiagonal, and row \(p+1\) holds the \(p\)-th subdiagonal. Unused slots at the ends of the shorter subdiagonals are filled with zeros. The storage is \((p+1)n = O(np)\) numbers, against \(n^2\) for a dense triangle.
 
-LAPACK implements the packed factorisation and solve as \texttt{dpbtrf} and \texttt{dpbtrs}. SciPy exposes the same layout through \texttt{scipy.linalg.cholesky\_banded} and \texttt{cho\_solve\_banded}, with \texttt{lower=True} selecting the map \eqref{eq:bandpack}. The self-test checks that the notes' banded solve agrees with \texttt{cho\_solve\_banded} and with a dense \texttt{numpy.linalg.solve} to better than \(10^{-13}\).
+LAPACK implements the packed factorisation and solve as \texttt{dpbtrf} and \texttt{dpbtrs}. SciPy exposes the same layout through \texttt{scipy.linalg.cholesky\_banded} and \texttt{cho\_solve\_banded}, with \texttt{lower=True} selecting the map \eqref{eq:bandpack}. The one-shot solver \texttt{scipy.linalg.solveh\_banded} uses the same packed array and is explained in \cref{sec:solveh}. The self-test checks that the notes' banded solve agrees with \texttt{cho\_solve\_banded}, with \texttt{solveh\_banded}, and with a dense \texttt{numpy.linalg.solve} to better than \(10^{-13}\).
 
 For the \(6\times 6\) factor of the worked example, \(p=2\), the packed array is the \(3\times 6\) matrix
 \[
@@ -948,6 +948,136 @@ The largest entry more than two steps below the diagonal has absolute value \(\v
 \caption{Sparsity patterns of \(A\) and of its Cholesky factor \(L\). Top: a pentadiagonal matrix, whose factor stays inside the same band. Bottom: a general sparse matrix, whose factor fills in.}
 \label{fig:sparsity}
 \end{figure}
+
+\subsection{SciPy's banded SPD solver and the LAPACK drivers}\label{sec:solveh}
+
+The packed layout of \eqref{eq:bandpack} is also the input of SciPy's one-shot banded SPD solver. A call of the form
+\[
+  \texttt{scipy.linalg.solveh\_banded(ab, b, lower=True)}
+\]
+takes the packed array \(A^{\mathrm{band}}\) of shape \((p+1)\times n\) and a right-hand side \(b\), and returns the solution \(x\) of \(Ax=b\). The flag \texttt{lower=True} selects the lower-triangle map \eqref{eq:bandpack}. The routine never returns a factor: it overwrites a working copy of the band, solves, and discards the factor afterwards.
+
+After a shape check, SciPy hands the packed array to one of two LAPACK \emph{driver} routines, chosen by the number of rows of \texttt{ab}.
+
+\subsubsection{General banded systems: \texttt{dpbsv} and \texttt{spbsv}}
+
+When the half-bandwidth satisfies \(p\ge 2\), one has \(\texttt{ab.shape[0]}=p+1>2\). SciPy then calls \texttt{dpbsv} in double precision, or \texttt{spbsv} in single precision. The letters expand as \emph{Positive-definite Banded SolVe}.
+
+\texttt{dpbsv} is a one-call driver around the banded Cholesky routines already named in the packed-storage subsection. It runs
+\begin{enumerate}
+  \item \texttt{dpbtrf}: banded Cholesky, overwriting the packed band of \(A\) with the packed band of \(L\);
+  \item \texttt{dpbtrs}: the two banded triangular solves \(Ly=b\) and \(L^T x=y\), using that factor.
+\end{enumerate}
+The factor \(L\) is then discarded. The arithmetic is the banded Cholesky of \cref{sec:banded}, including the zero-fill-in theorem of \cref{prop:bandfill} and the truncated sweeps \eqref{eq:bandfwd} and \eqref{eq:bandbwd}. What \texttt{dpbsv} adds is the packaging: one LAPACK call, one overwrite of the band, and a returned solution.
+
+\subsubsection{Tridiagonal systems: \texttt{dptsv} and \texttt{sptsv}}
+
+When \(p=1\), one has \(\texttt{ab.shape[0]}=2\): the packed array holds the diagonal and one off-diagonal. SciPy then calls \texttt{dptsv} or \texttt{sptsv}, \emph{Positive-definite Tridiagonal SolVe}. That driver unpacks the two rows into the diagonal vector \(D\) and the off-diagonal vector \(E\), then runs
+\begin{enumerate}
+  \item \texttt{dpttrf}: a square-root-free \(LDL^T\) factorisation of the SPD tridiagonal matrix, with \(L\) unit lower bidiagonal;
+  \item \texttt{dpttrs}: the corresponding bidiagonal solves.
+\end{enumerate}
+This is the symmetric special case of Thomas' algorithm. Because \(L\) is unit triangular, the factorisation never takes a square root: each pivot is a division, and the diagonal of \(D\) stores the pivots of Preliminary Reading's \(LDL^T\). For an SPD matrix those pivots stay positive, so the same failure test as Cholesky applies.
+
+SciPy's docstring for \texttt{solveh\_banded} says that the routine ``uses Thomas' algorithm''. That sentence describes the tridiagonal \texttt{dptsv} path. For \(p\ge 2\) the same Python function uses banded Cholesky through \texttt{dpbsv}.
+
+\begin{remark}[Thomas' algorithm and the two LAPACK paths]
+Thomas' algorithm is Gaussian elimination specialised to a tridiagonal matrix: each unknown is eliminated using only its two neighbours, so the work is \(O(n)\). The SPD form stored by \texttt{dpttrf} is the \(LDL^T\) variant of that elimination. Banded Cholesky for \(p\ge 2\) is the natural generalisation of the same idea to a wider band, with square roots restored on the diagonal of \(L\).
+\end{remark}
+
+\subsubsection{Decoding LAPACK's five- and six-letter names}
+
+LAPACK names are assembled from three pieces. Reading them left to right recovers the precision, the matrix structure, and the action.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llp{8.6cm}@{}}
+\toprule
+piece & letters & meaning\\
+\midrule
+prefix & \texttt{s} & real \texttt{float32}\\
+ & \texttt{d} & real \texttt{float64}\\
+ & \texttt{c} & \texttt{complex64}\\
+ & \texttt{z} & \texttt{complex128}\\
+\midrule
+structure & \texttt{po} & dense SPD (positive definite)\\
+ & \texttt{pb} & banded SPD\\
+ & \texttt{pt} & tridiagonal SPD\\
+\midrule
+action & \texttt{trf} & factor only\\
+ & \texttt{trs} & solve from an existing factor\\
+ & \texttt{sv} & one-shot driver: factor, then solve\\
+\bottomrule
+\end{tabular}
+\caption{How to read a LAPACK SPD routine name. The real double-precision names used throughout these notes begin with \texttt{d}; the single-precision twins begin with \texttt{s}.}
+\label{tab:lapacknames}
+\end{table}
+
+The same three actions appear in each storage class. \Cref{tab:lapackscipy} maps the double-precision names onto the SciPy calls used in these notes.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llll@{}}
+\toprule
+storage & factor (\texttt{trf}) & solve (\texttt{trs}) & driver (\texttt{sv})\\
+\midrule
+dense \texttt{po}
+  & \texttt{dpotrf}
+  & \texttt{dpotrs}
+  & \texttt{dposv}\\
+SciPy
+  & \texttt{cho\_factor}
+  & \texttt{cho\_solve}
+  & \texttt{solve}, \texttt{assume\_a='pos'}\\
+\midrule
+banded \texttt{pb}
+  & \texttt{dpbtrf}
+  & \texttt{dpbtrs}
+  & \texttt{dpbsv}\\
+SciPy
+  & \texttt{cholesky\_banded}
+  & \texttt{cho\_solve\_banded}
+  & \texttt{solveh\_banded}, \(p\ge 2\)\\
+\midrule
+tridiagonal \texttt{pt}
+  & \texttt{dpttrf}
+  & \texttt{dpttrs}
+  & \texttt{dptsv}\\
+SciPy
+  & \multicolumn{2}{l}{\(LDL^T\), used internally}
+  & \texttt{solveh\_banded}, \(p=1\)\\
+\bottomrule
+\end{tabular}
+\caption{LAPACK SPD drivers and computational routines, with the SciPy entry point that reaches each one. Dense and banded Cholesky expose the factor; the tridiagonal path of \texttt{solveh\_banded} keeps the \(LDL^T\) factor inside LAPACK.}
+\label{tab:lapackscipy}
+\end{table}
+
+A five-letter driver such as \texttt{dposv} or \texttt{dpbsv} is therefore the matching \texttt{trf} routine followed by the matching \texttt{trs} routine. A six-letter name such as \texttt{dpotrf} or \texttt{dpbtrs} is one of those two computational steps on its own.
+
+\subsubsection{When to pick the one-shot solver}
+
+The choice is the same factor-once-or-solve-once decision as in Preliminary Reading, specialised to packed SPD storage.
+
+\begin{itemize}
+  \item \textbf{One solve, and \(A\) changes every time.} Each IRLS iteration of Huber or Tukey smoothing rebuilds the Whittaker matrix \(W+\lambda D_2^T D_2\) with new weights, then solves one right-hand side. \texttt{solveh\_banded} is the cleaner call: one Python-to-LAPACK transition, and an automatic choice of square-root-free \texttt{dptsv} when \(p=1\). The factor is discarded, which is harmless because the next iteration builds a new \(A\).
+  \item \textbf{The same \(A\), several right-hand sides, or a log-determinant.} Factor once with \texttt{cholesky\_banded}, which calls \texttt{dpbtrf}, and solve repeatedly with \texttt{cho\_solve\_banded}, which calls \texttt{dpbtrs}. The packed diagonal of \(L\) also supplies
+    \[
+      \log\det A
+      \;=\;
+      2\sum_{i=1}^{n} \log L_{ii},
+    \]
+    the banded form of \eqref{eq:logdet}. A one-shot \texttt{solveh\_banded} call throws \(L\) away, so it cannot return that sum.
+\end{itemize}
+
+\begin{keyresult}[the one-shot banded solver is a LAPACK driver]
+For \(p\ge 2\), \texttt{scipy.linalg.solveh\_banded} calls \texttt{dpbsv}, which is banded Cholesky \texttt{dpbtrf} followed by \texttt{dpbtrs}. For \(p=1\), it calls \texttt{dptsv}, which is square-root-free \(LDL^T\) by \texttt{dpttrf} and \texttt{dpttrs}. Keep the factor with \texttt{cholesky\_banded} whenever \(A\) is reused or \(\log\det A\) is required.
+\end{keyresult}
 
 \section{How modern solvers actually compute Cholesky}\label{sec:modern}
 
@@ -1152,7 +1282,8 @@ In SciPy, the usual entry points are
 \begin{itemize}
   \item \texttt{scipy.linalg.cholesky(A, lower=True)} for the factor \(L\);
   \item \texttt{scipy.linalg.cho\_factor} / \texttt{cho\_solve} when the same matrix is solved against several right-hand sides;
-  \item \texttt{scipy.linalg.cholesky\_banded} / \texttt{cho\_solve\_banded} for banded storage.
+  \item \texttt{scipy.linalg.cholesky\_banded} / \texttt{cho\_solve\_banded} for banded storage, when the factor is reused;
+  \item \texttt{scipy.linalg.solveh\_banded} for a one-shot banded SPD solve, which calls \texttt{dpbsv} for \(p\ge 2\) and \texttt{dptsv} for \(p=1\). The dispatch, the LAPACK names, and the reuse rule are in \cref{sec:solveh}.
 \end{itemize}
 NumPy's \texttt{numpy.linalg.cholesky} returns the lower-triangular factor and calls the same LAPACK routine. All of these fail with a linear-algebra error when a pivot is not positive.
 
@@ -1170,9 +1301,9 @@ where \(u\) is the unit roundoff and \(c_n\) grows only mildly with \(n\). The s
   \item G.\,H.~Golub and C.\,F.~Van Loan, \emph{Matrix Computations}, 4th edition, Johns Hopkins University Press, 2013. The standard reference for LU, Cholesky, banded factorisations, and the block algorithms that LAPACK implements.
   \item L.\,N.~Trefethen and D.~Bau III, \emph{Numerical Linear Algebra}, SIAM, 1997. Lectures on triangular solves, Cholesky, stability, and the practical meaning of a flop count.
   \item N.\,J.~Higham, \emph{Accuracy and Stability of Numerical Algorithms}, 2nd edition, SIAM, 2002. Backward-error analysis of Cholesky and of triangular solves, including the precise sense in which Cholesky is unconditionally stable.
-  \item E.~Anderson et al., \emph{LAPACK Users' Guide}, 3rd edition, SIAM, 1999. Documentation of \texttt{dpotrf}, \texttt{dpotrs}, the banded routines \texttt{dpbtrf} and \texttt{dpbtrs}, and the blocked organisation of the dense SPD factorisation.
+  \item E.~Anderson et al., \emph{LAPACK Users' Guide}, 3rd edition, SIAM, 1999. Documentation of the dense SPD routines \texttt{dpotrf}, \texttt{dpotrs} and \texttt{dposv}, the banded routines \texttt{dpbtrf}, \texttt{dpbtrs} and \texttt{dpbsv}, the tridiagonal routines \texttt{dpttrf}, \texttt{dpttrs} and \texttt{dptsv}, and the blocked organisation of the dense SPD factorisation.
   \item Y.~Chen, T.\,A.~Davis, W.\,W.~Hager and S.~Rajamanickam, \enquote{Algorithm 887: CHOLMOD, supernodal sparse Cholesky factorization and update/downdate}, \emph{ACM Transactions on Mathematical Software} 35(3), 2008. Fill-reducing orderings, elimination trees, and supernodal BLAS-3 kernels for sparse SPD systems.
 \end{itemize}
 
 \subsection*{About the numbers}
-All numerical values, tables and data figures in this chapter and in the Preliminary Reading are generated by the Python scripts shipped with the source (\texttt{scripts/}); see \texttt{README.md}. Each script checks unblocked Cholesky against blocked Cholesky and against SciPy, checks banded Cholesky against a dense factorisation, checks the banded forward/backward solve against \texttt{scipy.linalg.cho\_solve\_banded} and \texttt{numpy.linalg.solve}, and writes the results into \texttt{generated/}, which the \LaTeX{} source includes.
+All numerical values, tables and data figures in this chapter and in the Preliminary Reading are generated by the Python scripts shipped with the source (\texttt{scripts/}); see \texttt{README.md}. Each script checks unblocked Cholesky against blocked Cholesky and against SciPy, checks banded Cholesky against a dense factorisation, checks the banded forward/backward solve against \texttt{scipy.linalg.cho\_solve\_banded}, \texttt{scipy.linalg.solveh\_banded} and \texttt{numpy.linalg.solve}, and writes the results into \texttt{generated/}, which the \LaTeX{} source includes.
