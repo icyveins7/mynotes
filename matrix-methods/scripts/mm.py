@@ -150,6 +150,102 @@ def cholesky_banded(A, p=None):
     return L
 
 
+def pack_lower_band(A, p=None):
+    """Pack the lower triangle of a banded matrix into a (p+1) x n array.
+
+    The map is (i, j) -> (i - j, j) in 0-based indexing, matching SciPy's
+    lower-triangular banded storage and LAPACK dpbtrf with UPLO='L'
+    (LAPACK uses the 1-based row index i-j+1).
+    """
+    A = np.asarray(A, dtype=float)
+    n = A.shape[0]
+    if p is None:
+        p = half_bandwidth(A)
+    ab = np.zeros((p + 1, n), dtype=float)
+    for j in range(n):
+        for i in range(j, min(n, j + p + 1)):
+            ab[i - j, j] = A[i, j]
+    return ab
+
+
+def unpack_lower_band(ab):
+    """Unpack a (p+1) x n lower-band array into a dense symmetric matrix."""
+    ab = np.asarray(ab, dtype=float)
+    p1, n = ab.shape
+    p = p1 - 1
+    A = np.zeros((n, n), dtype=float)
+    for j in range(n):
+        for d in range(min(p + 1, n - j)):
+            A[j + d, j] = ab[d, j]
+            A[j, j + d] = ab[d, j]
+    return A
+
+
+def forward_sub_banded(L, b, p=None):
+    """Banded forward substitution L y = b.
+
+    Only the at most p entries L[i, max(0, i-p):i] are read.
+    """
+    L = np.asarray(L, dtype=float)
+    b = np.asarray(b, dtype=float)
+    n = L.shape[0]
+    if p is None:
+        p = half_bandwidth(L)
+    y = np.empty(n, dtype=float)
+    for i in range(n):
+        k0 = max(0, i - p)
+        s = b[i] - np.dot(L[i, k0:i], y[k0:i])
+        if L[i, i] == 0.0:
+            raise LinAlgError(f'zero diagonal in banded forward substitution at {i}')
+        y[i] = s / L[i, i]
+    return y
+
+
+def backward_sub_banded(L, y, p=None):
+    """Banded backward substitution L^T x = y.
+
+    Only the at most p entries L[min(n-1, i+p):i, i] of column i of L
+    (equivalently row i of L^T) are read. L is the lower-triangular factor.
+    """
+    L = np.asarray(L, dtype=float)
+    y = np.asarray(y, dtype=float)
+    n = L.shape[0]
+    if p is None:
+        p = half_bandwidth(L)
+    x = np.empty(n, dtype=float)
+    for i in range(n - 1, -1, -1):
+        k1 = min(n, i + p + 1)
+        s = y[i] - np.dot(L[i + 1:k1, i], x[i + 1:k1])
+        if L[i, i] == 0.0:
+            raise LinAlgError(f'zero diagonal in banded backward substitution at {i}')
+        x[i] = s / L[i, i]
+    return x
+
+
+def cholesky_banded_solve(A, b, p=None):
+    """Banded Cholesky factorisation followed by banded forward/backward solves."""
+    if p is None:
+        p = half_bandwidth(A)
+    L = cholesky_banded(A, p=p)
+    y = forward_sub_banded(L, b, p=p)
+    x = backward_sub_banded(L, y, p=p)
+    return x, L, y
+
+
+def flop_forward_banded(n, p):
+    """Exact flop count of one banded triangular sweep, counting mul/add/div as 1.
+
+    Row i costs 2*min(p, i-1) + 1 flops, so the total is
+        sum_{k=0}^{min(p,n)-1} (2k+1) + max(n-p, 0)*(2p+1)
+      = 2 n p + n - p(p+1)     when n >= p.
+    The leading term is 2 n p.
+    """
+    total = 0
+    for i in range(1, n + 1):
+        total += 2 * min(p, i - 1) + 1
+    return total
+
+
 def logdet_from_chol(L):
     """log det A = 2 sum_i log L_ii for A = L L^T with L_ii > 0."""
     d = np.diag(np.asarray(L, dtype=float))

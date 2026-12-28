@@ -9,8 +9,8 @@ Contents
   - `ch1_cholesky.tex`: Chapter 1, Cholesky factorisation
   - future chapters plug in after Chapter 1, one file per method (QR, SVD, eigensolvers, \ldots)
 - `scripts/`: Python that produces every number, table and plot in the notes
-  - `mm.py`: library (unblocked Crout/Banachiewicz Cholesky, blocked right-looking Cholesky, banded Cholesky, forward/backward substitution, Whittaker pentadiagonal matrices)
-  - `selftest.py`: unblocked vs blocked vs SciPy, banded vs dense, worked \(4\times 4\) example, triangular solves
+  - `mm.py`: library (unblocked Crout/Banachiewicz Cholesky, blocked right-looking Cholesky, banded Cholesky, dense and banded forward/backward substitution, packed band storage, Whittaker pentadiagonal matrices)
+  - `selftest.py`: unblocked vs blocked vs SciPy, banded vs dense, banded solve vs `cho_solve_banded` and `numpy.linalg.solve`, worked \(4\times 4\) and \(6\times 6\) examples, triangular solves
   - `ex0_prelim.py`, `ex1_cholesky4.py`, `ex2_banded.py`: the worked examples
   - `fig_all.py`: the four matplotlib figures
   - `texout.py`: writes tables and `\\val{...}` macros into `generated/`

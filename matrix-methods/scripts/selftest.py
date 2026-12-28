@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Numerical checks: unblocked / blocked / SciPy Cholesky, banded vs dense, worked examples."""
 import numpy as np
-from scipy.linalg import cholesky as scipy_cholesky
+from scipy.linalg import (
+    cholesky as scipy_cholesky, cholesky_banded as scipy_cholesky_banded,
+    cho_solve_banded,
+)
 from mm import (
     random_spd, cholesky_unblocked, cholesky_blocked, cholesky_banded,
     forward_sub, backward_sub, cholesky_solve, logdet_from_chol,
-    whittaker_matrix, flop_cholesky, flop_forward,
+    forward_sub_banded, backward_sub_banded, cholesky_banded_solve,
+    pack_lower_band, unpack_lower_band, whittaker_matrix,
+    flop_cholesky, flop_forward, flop_forward_banded,
 )
 
 rng = np.random.default_rng(0)
@@ -79,6 +84,43 @@ for N, lam in [(4, 1.0), (6, 1.0), (8, 10.0), (31, 25.0), (64, 0.3), (120, 4.0)]
     check(f'banded vs dense N={N} lam={lam:g}', e < TOL, f'max |diff|={e:.2e}')
     check(f'zero fill-in N={N}', fill == 0.0, f'max |L below band|={fill:.2e}')
 
+# ---- banded forward/backward solve vs SciPy cho_solve_banded and dense solve
+for N, lam in [(4, 1.0), (6, 1.0), (8, 10.0), (31, 25.0), (64, 0.3), (120, 4.0)]:
+    A = whittaker_matrix(N, lam)
+    b = rng.standard_normal(N)
+    x_b, L_b, y_b = cholesky_banded_solve(A, b, p=2)
+    x_dense = np.linalg.solve(A, b)
+    ab = pack_lower_band(A, p=2)
+    cb = scipy_cholesky_banded(ab, lower=True)
+    x_sp = cho_solve_banded((cb, True), b)
+    e_dense = np.max(np.abs(x_b - x_dense))
+    e_sp = np.max(np.abs(x_b - x_sp))
+    e_y = np.max(np.abs(y_b - forward_sub(L_b, b)))
+    e_x = np.max(np.abs(x_b - backward_sub(L_b.T, y_b)))
+    check(f'banded solve vs numpy N={N}', e_dense < TOL, f'max |diff|={e_dense:.2e}')
+    check(f'banded solve vs cho_solve_banded N={N}', e_sp < TOL, f'max |diff|={e_sp:.2e}')
+    check(f'banded vs dense triangular N={N}', e_y < TOL and e_x < TOL,
+          f'fwd {e_y:.2e} bwd {e_x:.2e}')
+    # pack/unpack round trip on the lower triangle of A
+    e_pack = np.max(np.abs(unpack_lower_band(ab) - A))
+    check(f'pack/unpack N={N}', e_pack == 0.0, f'max |diff|={e_pack:.2e}')
+
+# worked 6x6 pentadiagonal solve is exact
+L6 = np.array([
+    [2.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 1.0, 2.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 1.0, 2.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 1.0, 2.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0, 1.0, 2.0],
+])
+A6 = L6 @ L6.T
+x6 = np.array([1.0, -1.0, 2.0, 0.0, 1.0, -2.0])
+b6 = A6 @ x6
+x6h, _, y6 = cholesky_banded_solve(A6, b6, p=2)
+check('6x6 banded solve exact', np.array_equal(x6h, x6) and np.array_equal(A6 @ x6h, b6),
+      f'x={x6h} y={y6}')
+
 # ---- general banded p=3
 n = 20
 A = np.diag(np.full(n, 6.0))
@@ -91,6 +133,8 @@ check('banded p=3 vs dense', e < TOL, f'max |diff|={e:.2e}')
 
 # ---- flop formulae
 check('forward flops n=3', flop_forward(3) == 9)
+check('banded forward flops n=6 p=2', flop_forward_banded(6, 2) == 24)
+check('banded forward leading 2np', flop_forward_banded(100, 2) == 2 * 100 * 2 + 100 - 2 * 3)
 check('Cholesky flops n=4', flop_cholesky(4) == 4 * 5 * 9 // 6)
 check('Cholesky flops n=1', flop_cholesky(1) == 1)
 
