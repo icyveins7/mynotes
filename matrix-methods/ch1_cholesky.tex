@@ -1,8 +1,8 @@
 \chapter{Cholesky Factorization}\label{ch:cholesky}
 
-The method of this chapter factors a symmetric positive definite matrix as \(A=LL^T\), with \(L\) lower triangular and \(L_{ii}>0\). Once \(L\) is known, the linear system \(Ax=b\) is two triangular solves, the determinant is a product of the diagonal of \(L\), and a correlated Gaussian sample is a triangular multiply. The derivation below starts from the product \(LL^T\), then repeats the same algebra in block form, then shows why a banded matrix stays banded, and finally explains why LAPACK does not run the textbook scalar loop on a large dense matrix.
+The method of this chapter factors a symmetric positive definite matrix as \(A=LL^T\), with \(L\) lower triangular and \(L_{ii}>0\). Once \(L\) is known, the linear system \(Ax=b\) is two triangular solves, the determinant is a product of the diagonal of \(L\), and a correlated Gaussian sample is a triangular multiply. The two solves are the \(A=LU\) procedure of Preliminary Reading, specialised to this factorisation: set \(U:=L^T\), which is upper triangular, and solve \(Ly=b\) followed by \(Ux=y\), i.e.\ \(L^T x=y\). The derivation below starts from the product \(LL^T\), then repeats the same algebra in block form, then shows why a banded matrix stays banded, and finally explains why LAPACK does not run the textbook scalar loop on a large dense matrix.
 
-Readers who have not yet worked through triangular solves, SPD matrices, and the \(LDL^T\) bridge should read the Preliminary Reading chapter first.
+Readers who have not yet worked through triangular solves, SPD matrices, the \(LU\) two-step solve, and the \(LDL^T\) factorisation should read the Preliminary Reading chapter first.
 
 \section{When to use Cholesky, and the pros and cons}\label{sec:whenchol}
 
@@ -44,6 +44,32 @@ Use Cholesky when \(A\in\R^{n\times n}\) is symmetric positive definite and one 
 \begin{caution}[symmetry is not optional]
 If \(A\) is SPD in exact arithmetic but the stored array is slightly nonsymmetric because of earlier rounding, a Cholesky routine that reads only one triangle will silently ignore the other. Form \(A\) in a way that is symmetric by construction, or average \(A\) with \(A^T\) before factoring.
 \end{caution}
+
+\section{From \texorpdfstring{\(LDL^T\)}{LDL transpose} to Cholesky}\label{sec:fromldlt}
+
+Preliminary Reading factored a symmetric matrix as \(A=LDL^T\), with \(L\) unit lower triangular and \(D\) diagonal. If \(A\) is SPD, every pivot satisfies \(D_{ii}>0\), so the square root
+\[
+  D^{1/2}
+  \;:=\;
+  \diag\bigl(\sqrt{D_{11}},\dots,\sqrt{D_{nn}}\bigr)
+\]
+is real. Insert it twice:
+\begin{align}
+  A
+  &= L D L^T
+  = L\, D^{1/2} D^{1/2}\, L^T
+  = \bigl(L D^{1/2}\bigr)\bigl(L D^{1/2}\bigr)^T.
+  \label{eq:absorb}
+\end{align}
+Define \(\tilde L := L D^{1/2}\). Then \(\tilde L\) is lower triangular with positive diagonal \(\tilde L_{ii}=\sqrt{D_{ii}}\), and
+\begin{equation}\label{eq:cholbridge}
+  A \;=\; \tilde L \tilde L^T.
+\end{equation}
+This is the Cholesky factorisation. The rest of this chapter derives the same factorisation directly from the product \(\tilde L\tilde L^T\), without passing through Gaussian elimination, and then explains how modern libraries actually compute it. The direct formulae never form \(D\) and never form a unit-diagonal \(L\): they compute \(\tilde L\) in one pass.
+
+\begin{keyresult}[the bridge]
+For an SPD matrix, the \(LDL^T\) factorisation of Preliminary Reading has \(D>0\). Absorbing \(D^{1/2}\) into \(L\) produces the Cholesky factorisation \(A=\tilde L\tilde L^T\).
+\end{keyresult}
 
 \section{Entry-by-entry derivation from \texorpdfstring{\(A=LL^T\)}{A = L L transpose}}\label{sec:entry}
 
@@ -501,6 +527,10 @@ The independent products are
   (LL^T)_{44} &= \val{ExOneL41}^2 + \val{ExOneL42}^2 + \val{ExOneL43}^2 + \val{ExOneL44}^2 = \val{ExOneRecon44}.
 \end{align*}
 Every entry matches \(A\). The determinant is \(\det A=(\prod_i L_{ii})^2=\val{ExOneDet}\), and \(\log\det A=\val{ExOneLogdet}\).
+
+\subsection{The two-step solve, with \texorpdfstring{\(U=L^T\)}{U = L transpose}}
+
+The factorisation \(A=LL^T\) is the symmetric special case of \(A=LU\) from \cref{sec:lusolve}: the upper-triangular factor is \(U=L^T\). Substituting into \(Ax=b\) therefore gives \(L(L^T x)=b\). The two steps are the same as in Preliminary Reading: solve \(Ly=b\) for \(y\), then solve \(L^T x=y\) for \(x\).
 
 \subsection{Forward substitution \texorpdfstring{\(Ly=b\)}{Ly = b}, every step}
 

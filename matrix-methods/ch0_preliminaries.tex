@@ -36,7 +36,7 @@ Gaussian elimination is expensive because it has to \emph{create} zeros. Once \(
 
 \subsection{What a flop count is counting}
 
-A \emph{flop} in these notes is one floating-point addition, subtraction, multiplication, division, or square root. Leading-term counts such as \(\tfrac13 n^3\) ignore lower-order terms; exact counts are given when the algebra is short enough to sum in closed form. The point of a flop count is to compare algorithms, not to predict wall-clock time: modern hardware cares as much about memory traffic as about arithmetic, which is why \cref{sec:modern} revisits Cholesky from the point of view of cache.
+A \emph{flop} in these notes is one floating-point addition, subtraction, multiplication, division, or square root. Leading-term counts such as \(\tfrac13 n^3\) ignore lower-order terms; exact counts are given when the algebra is short enough to sum in closed form. The point of a flop count is to compare algorithms, not to predict wall-clock time: modern hardware cares as much about memory traffic as about arithmetic, which is why \cref{sec:modern} revisits the dense factorisation from the point of view of cache.
 
 \subsection{Storage, not just arithmetic}
 
@@ -68,7 +68,7 @@ A matrix \(U\) is \emph{upper triangular} when every entry strictly below the di
 \begin{equation}
   U_{ij} \;=\; 0 \qquad\text{whenever } i>j.
 \end{equation}
-If \(L\) is lower triangular, then \(L^T\) is upper triangular, and conversely. Cholesky writes \(A=LL^T\), so the second triangular solve is always against an upper-triangular matrix.
+If \(L\) is lower triangular, then \(L^T\) is upper triangular, and conversely. When a matrix has been factored as \(A=LU\), with \(L\) lower triangular and \(U\) upper triangular, the second triangular solve is against \(U\).
 
 \subsection{Nonsingularity is a diagonal condition}
 
@@ -147,9 +147,9 @@ Forward substitution therefore costs exactly \(n^2\) flops, which is \(O(n^2)\).
 
 \section{Backward substitution}\label{sec:backward}
 
-\subsection{\texorpdfstring{The system \(L^T x = y\)}{The system L transpose x = y}}
+\subsection{\texorpdfstring{The system \(Ux = y\)}{The system U x = y}}
 
-After Cholesky one has to solve \(L^T x = y\). Write \(U:=L^T\), so \(U\) is upper triangular with \(U_{ii}=L_{ii}\). The last equation of \(Ux=y\) involves only \(x_n\):
+Let \(U\) be upper triangular with \(U_{ii}\neq 0\), and let \(y\in\R^n\). The last equation of \(Ux=y\) involves only \(x_n\):
 \begin{align}
   U_{nn} x_n &= y_n, \label{eq:bwdn}\\
   U_{n-1,n-1} x_{n-1} + U_{n-1,n} x_n &= y_{n-1}, \label{eq:bwdn1}\\
@@ -161,7 +161,7 @@ After Cholesky one has to solve \(L^T x = y\). Write \(U:=L^T\), so \(U\) is upp
 
 Divide \eqref{eq:bwdn} by the diagonal:
 \begin{equation}\label{eq:bwdxn}
-  x_n \;=\; \frac{y_n}{U_{nn}} \;=\; \frac{y_n}{L_{nn}}.
+  x_n \;=\; \frac{y_n}{U_{nn}}.
 \end{equation}
 
 \subsection{The general backward step}
@@ -170,19 +170,61 @@ Assume \(x_{i+1},\dots,x_n\) are already known. Isolate \(x_i\) in \eqref{eq:bwd
 \begin{equation}\label{eq:backward}
   x_i
   \;=\;
-  \frac{1}{U_{ii}}\Biggl(y_i - \sum_{j=i+1}^{n} U_{ij} x_j\Biggr)
-  \;=\;
-  \frac{1}{L_{ii}}\Biggl(y_i - \sum_{j=i+1}^{n} L_{ji} x_j\Biggr).
+  \frac{1}{U_{ii}}\Biggl(y_i - \sum_{j=i+1}^{n} U_{ij} x_j\Biggr).
 \end{equation}
 This is \emph{backward substitution}: one walks from the bottom of the triangle to the top.
 
 \begin{keyresult}[backward substitution]
-If \(U\) is upper triangular with nonzero diagonal, the unique solution of \(Ux=y\) is given by the first equality in \eqref{eq:backward} for \(i=n,\dots,1\).
+If \(U\) is upper triangular with nonzero diagonal, the unique solution of \(Ux=y\) is given by \eqref{eq:backward} for \(i=n,\dots,1\).
 \end{keyresult}
 
 \subsection{Exact flop count of backward substitution}
 
-Row \(i\) now has \(n-i\) previously computed unknowns to the right of the diagonal. The flop count is \(2(n-i)+1\). Summing from \(i=n\) down to \(i=1\) is the same sum as \eqref{eq:flopfwd}, so backward substitution also costs exactly \(n^2\) flops. A Cholesky solve \(Ly=b\), \(L^T x=y\) therefore costs \(2n^2\) flops after the factorisation is in hand.
+Row \(i\) now has \(n-i\) previously computed unknowns to the right of the diagonal. The flop count is \(2(n-i)+1\). Summing from \(i=n\) down to \(i=1\) is the same sum as \eqref{eq:flopfwd}, so backward substitution also costs exactly \(n^2\) flops. An \(LU\) solve \(Ly=b\), \(Ux=y\) therefore costs \(2n^2\) flops after the factorisation is in hand.
+
+\section{The two-step solve from \texorpdfstring{\(A=LU\)}{A = LU}}\label{sec:lusolve}
+
+Forward substitution solves a lower-triangular system, and backward substitution solves an upper-triangular system. The reason those two solves recover the solution of \(Ax=b\) is the factorisation itself. Suppose the invertible matrix \(A\) has already been written as
+\begin{equation}\label{eq:lusolve-lu}
+  A \;=\; LU,
+\end{equation}
+with \(L\) lower triangular and \(U\) upper triangular, both with nonzero diagonal. Substitute \eqref{eq:lusolve-lu} into \(Ax=b\):
+\begin{equation}\label{eq:lusolve-assoc}
+  Ax \;=\; (LU)x \;=\; L(Ux) \;=\; b.
+\end{equation}
+The product \(Ux\) is itself a vector in \(\R^n\). Give it a temporary name,
+\begin{equation}\label{eq:lusolve-y}
+  y \;\equiv\; Ux.
+\end{equation}
+The original system has become the pair of triangular systems \(Ly=b\) and \(Ux=y\).
+
+\subsection{Step 1: forward substitution}
+
+Solve \(Ly=b\) for the intermediate vector \(y\), using \cref{sec:forward}. The matrix \(A\) and the unknown \(x\) do not appear in this step: the right-hand side is the original \(b\), and the unknown is the temporary vector \(y\).
+
+\subsection{Step 2: backward substitution}
+
+Solve \(Ux=y\) for the original unknown \(x\), using \cref{sec:backward}. The right-hand side is the vector \(y\) produced by Step~1.
+
+\subsection{Verification}
+
+If those two solves succeed, then
+\begin{equation}\label{eq:lusolve-check}
+  Ax
+  \;=\;
+  (LU)x
+  \;=\;
+  L(Ux)
+  \;=\;
+  Ly
+  \;=\;
+  b.
+\end{equation}
+The two triangular solves therefore recover the unique solution of \(Ax=b\). Each costs \(n^2\) flops, so the pair costs \(2n^2\) flops once \(L\) and \(U\) are known.
+
+\begin{keyresult}[\(LU\) two-step solve]
+If \(A=LU\) with nonsingular triangular factors, the unique solution of \(Ax=b\) is obtained by solving \(Ly=b\) for \(y\) and then \(Ux=y\) for \(x\).
+\end{keyresult}
 
 \section{Worked triangular solve}\label{sec:trisolve-ex}
 
@@ -192,18 +234,18 @@ Take the lower-triangular factor
   L
   \;=\;
   \input{generated/ex0_L.tex}
-  \qquad\text{so}\qquad
-  L^T
+  \qquad\text{and}\qquad
+  U
   \;=\;
-  \input{generated/ex0_LT.tex},
+  \input{generated/ex0_U.tex},
 \]
-and the right-hand side \(b=(\val{PrelimB1},\val{PrelimB2},\val{PrelimB3})^T\). The product \(A=LL^T\) is
+and the right-hand side \(b=(\val{PrelimB1},\val{PrelimB2},\val{PrelimB3})^T\). The product \(A=LU\) is
 \[
   A
   \;=\;
   \input{generated/ex0_A.tex}.
 \]
-The linear system \(Ax=b\) is solved by \(Ly=b\) followed by \(L^T x=y\). Every arithmetic step is written out below.
+The linear system \(Ax=b\) is solved by \(Ly=b\) followed by \(Ux=y\), as in \cref{sec:lusolve}. Every arithmetic step is written out below.
 \end{example}
 
 \subsection{Forward substitution, every arithmetic step}
@@ -255,45 +297,45 @@ Thus \(y=(\val{PrelimY1},\val{PrelimY2},\val{PrelimY3})^T\).
 
 \subsection{Backward substitution, every arithmetic step}
 
-The system \(L^T x=y\) is
+The system \(Ux=y\) is
 \begin{align*}
-  \val{PrelimL11}\, x_1 + \val{PrelimLTwentyOne}\, x_2 + \val{PrelimLThirtyOne}\, x_3 &= \val{PrelimY1},\\
-  \val{PrelimL22}\, x_2 + \val{PrelimLThirtyTwo}\, x_3 &= \val{PrelimY2},\\
-  \val{PrelimL33}\, x_3 &= \val{PrelimY3}.
+  \val{PrelimU11}\, x_1 + \val{PrelimUTwelve}\, x_2 + \val{PrelimUThirteen}\, x_3 &= \val{PrelimY1},\\
+  \val{PrelimU22}\, x_2 + \val{PrelimUTwentyThree}\, x_3 &= \val{PrelimY2},\\
+  \val{PrelimU33}\, x_3 &= \val{PrelimY3}.
 \end{align*}
 
 \paragraph{Last unknown.}
 \[
   x_3
   \;=\;
-  \frac{\val{PrelimY3}}{\val{PrelimL33}}
+  \frac{\val{PrelimY3}}{\val{PrelimU33}}
   \;=\;
   \val{PrelimX3}.
 \]
 
 \paragraph{Second unknown.}
 \begin{align*}
-  \val{PrelimL22}\, x_2
-  &= \val{PrelimY2} - \val{PrelimLThirtyTwo}\cdot x_3
-  = \val{PrelimY2} - \val{PrelimLThirtyTwo}\cdot\val{PrelimX3}
+  \val{PrelimU22}\, x_2
+  &= \val{PrelimY2} - \val{PrelimUTwentyThree}\cdot x_3
+  = \val{PrelimY2} - \val{PrelimUTwentyThree}\cdot\val{PrelimX3}
   = \val{PrelimBwdXtwoNum},\\
   x_2
-  &= \frac{\val{PrelimBwdXtwoNum}}{\val{PrelimL22}}
+  &= \frac{\val{PrelimBwdXtwoNum}}{\val{PrelimU22}}
   = \val{PrelimX2}.
 \end{align*}
 
 \paragraph{First unknown.}
 \begin{align*}
-  \val{PrelimL11}\, x_1
+  \val{PrelimU11}\, x_1
   &= \val{PrelimY1}
-     - \val{PrelimLTwentyOne}\cdot x_2
-     - \val{PrelimLThirtyOne}\cdot x_3 \\
+     - \val{PrelimUTwelve}\cdot x_2
+     - \val{PrelimUThirteen}\cdot x_3 \\
   &= \val{PrelimY1}
-     - \val{PrelimLTwentyOne}\cdot\val{PrelimX2}
-     - \val{PrelimLThirtyOne}\cdot\val{PrelimX3}
+     - \val{PrelimUTwelve}\cdot\val{PrelimX2}
+     - \val{PrelimUThirteen}\cdot\val{PrelimX3}
   = \val{PrelimBwdXoneNum},\\
   x_1
-  &= \frac{\val{PrelimBwdXoneNum}}{\val{PrelimL11}}
+  &= \frac{\val{PrelimBwdXoneNum}}{\val{PrelimU11}}
   = \val{PrelimX1}.
 \end{align*}
 Thus \(x=(\val{PrelimX1},\val{PrelimX2},\val{PrelimX3})^T\).
@@ -302,11 +344,11 @@ Thus \(x=(\val{PrelimX1},\val{PrelimX2},\val{PrelimX3})^T\).
 
 Multiply \(A\) by the computed \(x\):
 \begin{align*}
-  (Ax)_1 &= 1\cdot\val{PrelimX1} + 2\cdot\val{PrelimX2} + 3\cdot\val{PrelimX3} = 6 = b_1,\\
-  (Ax)_2 &= 2\cdot\val{PrelimX1} + 5\cdot\val{PrelimX2} + 8\cdot\val{PrelimX3} = 15 = b_2,\\
-  (Ax)_3 &= 3\cdot\val{PrelimX1} + 8\cdot\val{PrelimX2} + 14\cdot\val{PrelimX3} = 25 = b_3.
+  (Ax)_1 &= \val{PrelimA11}\cdot\val{PrelimX1} + \val{PrelimA12}\cdot\val{PrelimX2} + \val{PrelimA13}\cdot\val{PrelimX3} = \val{PrelimAx1} = b_1,\\
+  (Ax)_2 &= \val{PrelimA21}\cdot\val{PrelimX1} + \val{PrelimA22}\cdot\val{PrelimX2} + \val{PrelimA23}\cdot\val{PrelimX3} = \val{PrelimAx2} = b_2,\\
+  (Ax)_3 &= \val{PrelimA31}\cdot\val{PrelimX1} + \val{PrelimA32}\cdot\val{PrelimX2} + \val{PrelimA33}\cdot\val{PrelimX3} = \val{PrelimAx3} = b_3.
 \end{align*}
-The residual is exactly zero. The same two triangular solves, written for a general \(n\), are the second half of every Cholesky solver in Chapter~1.
+The residual is exactly zero. The same two triangular solves, written for a general \(n\), are the second half of every solver that starts from an \(LU\) factorisation.
 
 \section{Symmetric positive definite matrices}\label{sec:spd}
 
@@ -400,9 +442,9 @@ The \emph{leading principal submatrix} of order \(k\) is the top-left \(k\times 
 \begin{equation}\label{eq:sylvester}
   \det(A_{1:k,1:k}) \;>\; 0 \qquad\text{for } k=1,\dots,n.
 \end{equation}
-For the \(3\times 3\) matrix \(A=LL^T\) of \cref{sec:trisolve-ex}, the three leading minors are \(\val{PrelimMinor1}\), \(\val{PrelimMinor2}\) and \(\val{PrelimMinor3}\), all positive. For the \(4\times 4\) matrix of Chapter~1 they are \(\val{ExOneMinor1}\), \(\val{ExOneMinor2}\), \(\val{ExOneMinor3}\) and \(\val{ExOneMinor4}\).
+For the \(3\times 3\) matrix \(A\) of \cref{sec:trisolve-ex}, the three leading minors are \(\val{PrelimMinor1}\), \(\val{PrelimMinor2}\) and \(\val{PrelimMinor3}\), all positive. For the \(4\times 4\) matrix of Chapter~1 they are \(\val{ExOneMinor1}\), \(\val{ExOneMinor2}\), \(\val{ExOneMinor3}\) and \(\val{ExOneMinor4}\).
 
-Sylvester's criterion is a theorem, not an algorithm: computing \(n\) determinants is more expensive than attempting a Cholesky factorisation, and the factorisation fails at the first non-positive pivot precisely when the matrix is not SPD.
+Sylvester's criterion is a theorem, not an algorithm: computing \(n\) determinants is more expensive than attempting Gaussian elimination, and elimination fails at the first non-positive pivot precisely when a symmetric matrix is not SPD.
 
 \subsection{Where SPD matrices show up}
 
@@ -428,21 +470,12 @@ SPD matrices are not a special taste. They appear whenever a quadratic energy is
 
 Gaussian elimination on an SPD matrix never meets a zero pivot, and never needs a row exchange to stay stable. The first pivot is \(A_{11}>0\) by \eqref{eq:posdiag}. After one elimination step the trailing Schur complement is itself SPD (this is proved in \cref{sec:schur}), so its top-left entry is positive, and the argument repeats. Every pivot is therefore positive.
 
-\subsection{Why SPD Cholesky needs no pivoting}
+\subsection{Why SPD Gaussian elimination needs no pivoting}
 
-A second, quantitative reason is growth. If \(A=LL^T\) with \(L_{ii}>0\), then
-\[
-  A_{ii}
-  \;=\;
-  \sum_{k=1}^{i} L_{ik}^2
-  \;\ge\;
-  L_{ij}^2
-  \qquad\text{for every } j\le i,
-\]
-so \(|L_{ij}|\le\sqrt{A_{ii}}\). Entries of \(L\) cannot grow larger than the square roots of the diagonal of \(A\). Partial pivoting, which exists to stop growth in general Gaussian elimination, has nothing to do here.
+The previous paragraph shows that every pivot of unpivoted Gaussian elimination on an SPD matrix is positive. The elimination is therefore defined without a row exchange, and the factors of \(A=LU\) exist. Partial pivoting remains the right tool for a general matrix, as \cref{sec:lu} recalls.
 
 \begin{caution}[SPD is a strict hypothesis]
-If \(A\) is symmetric but indefinite, a Cholesky factorisation with real arithmetic does not exist: some diagonal formula asks for the square root of a negative number. If \(A\) is only semi-definite, a zero pivot appears. Chapter~1 treats both failures as clean exits, not as invitations to continue with a complex square root.
+If \(A\) is symmetric but indefinite, Gaussian elimination can still run, but some pivot is negative. If \(A\) is only semi-definite, a zero pivot appears. Either event is a clean exit from the unpivoted symmetric factorisation, not an invitation to continue as though every pivot were positive.
 \end{caution}
 
 \section{Gaussian elimination and \texorpdfstring{\(LU\)}{LU}}\label{sec:lu}
@@ -464,7 +497,7 @@ Collecting the multipliers into a unit lower-triangular matrix \(L\) (ones on th
 \begin{equation}\label{eq:lu}
   A \;=\; LU.
 \end{equation}
-Solving \(Ax=b\) then becomes \(Ly=b\) by forward substitution and \(Ux=y\) by backward substitution.
+Solving \(Ax=b\) then becomes \(Ly=b\) by forward substitution and \(Ux=y\) by backward substitution, which is the two-step procedure of \cref{sec:lusolve}.
 
 \subsection{A fully numeric \texorpdfstring{\(3\times 3\)}{3x3} elimination}
 
@@ -472,11 +505,7 @@ Start from the same SPD matrix as in \cref{sec:trisolve-ex}:
 \[
   A
   \;=\;
-  \begin{bmatrix}
-    1 & 2 & 3 \\
-    2 & 5 & 8 \\
-    3 & 8 & 14
-  \end{bmatrix}.
+  \input{generated/ex0_A.tex}.
 \]
 The first pivot is \(A_{11}=1\). The multipliers are \(\ell_{21}=2/1=2\) and \(\ell_{31}=3/1=3\). Subtract \(2\) times row~1 from row~2, and \(3\) times row~1 from row~3:
 \begin{align*}
@@ -491,21 +520,13 @@ The upper-triangular factor is therefore
 \[
   U
   \;=\;
-  \begin{bmatrix}
-    1 & 2 & 3 \\
-    0 & 1 & 2 \\
-    0 & 0 & 1
-  \end{bmatrix},
+  \input{generated/ex0_U.tex},
 \]
 and the unit lower-triangular factor is
 \[
   L
   \;=\;
-  \begin{bmatrix}
-    1 & 0 & 0 \\
-    2 & 1 & 0 \\
-    3 & 2 & 1
-  \end{bmatrix}.
+  \input{generated/ex0_L.tex}.
 \]
 A direct multiplication confirms \(LU=A\). This \(L\) is exactly the factor used in the triangular-solve example above. Because \(A\) is SPD, the pivots stayed positive and no row exchange was required.
 
@@ -523,9 +544,9 @@ The update \eqref{eq:geupdate} at step \(k\) costs about \(2(n-k)^2\) flops. Sum
 \begin{equation}\label{eq:floplu}
   \tfrac23 n^3
 \end{equation}
-flops. For \(n=100\) that leading term is \(\val{FlopLuLeadHundred}\); for \(n=1000\) it is \(\val{FlopLuLeadThousand}\). Chapter~1 shows that Cholesky does the same job for an SPD matrix in half the arithmetic.
+flops. For \(n=100\) that leading term is \(\val{FlopLuLeadHundred}\); for \(n=1000\) it is \(\val{FlopLuLeadThousand}\).
 
-\section{Symmetric \texorpdfstring{\(LDL^T\)}{LDL transpose}, and the bridge to Cholesky}\label{sec:ldlt}
+\section{Symmetric \texorpdfstring{\(LDL^T\)}{LDL transpose}}\label{sec:ldlt}
 
 \subsection{Symmetry removes the need for a separate \texorpdfstring{\(U\)}{U}}
 
@@ -541,7 +562,7 @@ with \(L\) unit lower triangular and \(D\) diagonal. The factorisation stores on
 
 \subsection{The same \texorpdfstring{\(3\times 3\)}{3x3} matrix in \texorpdfstring{\(LDL^T\)}{LDL transpose} form}
 
-In the elimination above, \(U\) already has unit diagonal, so \(D=I\) and \(A=L L^T\). That is a coincidence of this particular matrix: its Cholesky factor happens to have ones on the diagonal. For a general SPD matrix the Cholesky diagonal is not one, and \(LDL^T\) is the factorisation that keeps \(L\) unit-diagonal.
+In the elimination above, \(U\) already has unit diagonal, so \(D=I\) and \(A=L I L^T\). That is a coincidence of this particular matrix. For a general symmetric matrix the diagonal of \(U\) is not one, and \(LDL^T\) is the factorisation that keeps \(L\) unit-diagonal while storing the pivots in \(D\).
 
 \subsection{Positive definiteness makes \texorpdfstring{\(D\)}{D} positive}
 
@@ -560,26 +581,8 @@ Hence \(D\) itself is SPD, which for a diagonal matrix means
 \end{equation}
 The pivots of symmetric Gaussian elimination on an SPD matrix are exactly these positive numbers \(D_{ii}\).
 
-\subsection{Splitting the diagonal and absorbing it into \texorpdfstring{\(L\)}{L}}
-
-Because every \(D_{ii}\) is positive, the square root \(D^{1/2}:=\diag(\sqrt{D_{11}},\dots,\sqrt{D_{nn}})\) is real. Insert it twice:
-\begin{align}
-  A
-  &= L D L^T
-  = L\, D^{1/2} D^{1/2}\, L^T
-  = \bigl(L D^{1/2}\bigr)\bigl(L D^{1/2}\bigr)^T.
-  \label{eq:absorb}
-\end{align}
-Define \(\tilde L := L D^{1/2}\). Then \(\tilde L\) is lower triangular with positive diagonal \(\tilde L_{ii}=\sqrt{D_{ii}}\), and
-\begin{equation}\label{eq:cholbridge}
-  A \;=\; \tilde L \tilde L^T.
-\end{equation}
-This is the Cholesky factorisation. The rest of Chapter~1 derives the same factorisation directly from the product \(\tilde L\tilde L^T\), without passing through Gaussian elimination, and then explains how modern libraries actually compute it.
-
-\begin{keyresult}[the bridge]
-For an SPD matrix, Gaussian elimination without pivoting produces \(A=LDL^T\) with \(D>0\). Absorbing \(D^{1/2}\) into \(L\) produces the Cholesky factorisation \(A=\tilde L\tilde L^T\).
+\begin{keyresult}[symmetric \(LDL^T\)]
+If \(A=A^T\) and Gaussian elimination succeeds without pivoting, then \(A=LDL^T\) with \(L\) unit lower triangular and \(D\) diagonal. If \(A\) is SPD, every pivot satisfies \(D_{ii}>0\).
 \end{keyresult}
 
-\subsection{What Chapter~1 adds}
-
-The direct Cholesky formulae never form \(D\) and never form a unit-diagonal \(L\). They compute \(\tilde L\) in one pass. They also make the flop count, the banded special case, and the blocked LAPACK organisation easy to see. The preliminary facts used constantly from here on are: triangular solves cost \(n^2\) flops, SPD matrices have positive eigenvalues and positive leading minors, and a Cholesky factorisation is the SPD specialisation of \(LU\).
+Chapter~1 picks up from here.
