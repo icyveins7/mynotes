@@ -659,7 +659,7 @@ for a flat-top defect of width \(W\). Below that ratio the edge bend is cheap co
 The three widths of the experiment sit on either side of that rule: \(L_c/W=\val{PlatRatioNarrow}\) (narrow, recovered), \(L_c/W=\val{PlatRatioMid}\) (borderline, partial), and \(L_c/W=\val{PlatRatioWide}\) (wide, absorbed). If a plateau of width \(W\) must remain visible in the residual, choose \(L_c\) at least \(2W\) and preferably \(3W\), and check that this \(L_c\) is still shorter than the background features the smoother is supposed to follow.
 
 \begin{keyresult}[plateau absorption]
-On a Tukey-window plateau the flat interior pays no \(D_2\) penalty. Huber bridges a narrow plateau and the Tukey finish can then ignore it. Once \(W\gtrsim L_c\), Huber climbs onto the plateau, the residual drops below \(c\), and Tukey's biweight treats the absorbed samples as inliers. Keep \(L_c\gtrsim 2W\) to \(3W\) if the plateau must stay in the residual.
+On a Tukey-window plateau the flat interior pays no \(D_2\) penalty. Huber bridges a narrow plateau and the Tukey finish can then ignore it. Once \(W\gtrsim L_c\), a plateau of moderate height is climbed by Huber, the residual drops below \(c\), and Tukey's biweight treats the absorbed samples as inliers. Keep \(L_c\gtrsim 2W\) to \(3W\) if the plateau must stay in the residual. At a fixed width, height still matters: the next subsections show why a taller plateau of the same width can still be rejected.
 \end{keyresult}
 
 \subsection{Worked experiment: three plateau widths}\label{sec:plateauexp}
@@ -686,6 +686,111 @@ The record has the same length \(N=\val{PlatN}\), the same background family, an
 \caption{Centre pull \(b_n-b_n^\star\) and centre residual on the three plateau records. A pull near \(A=\val{PlatHeight}\) means the plateau has been absorbed into the background.}
 \label{tab:plateau}
 \end{table}
+
+\subsection{\texorpdfstring{Height versus width: \(h_{\mathrm{bow}}\propto\delta(W/L_c)^4\)}{Height versus width: the bow scales as delta times (W/Lc) to the fourth}}\label{sec:plateauheight}
+
+The three-width experiment kept the height fixed at \(A=\val{PlatHeight}\) and varied \(W\). Width is not the only parameter. At a fixed wide width, the height of the plateau decides whether the Huber warm start leaves a residual that Tukey's biweight can still see.
+
+\subsubsection{\texorpdfstring{Once the residual exceeds \(\delta\), the Huber pull ignores \(A\)}{Once the residual exceeds delta, the Huber pull ignores A}}
+
+Huber's influence function \eqref{eq:psi} is capped:
+\[
+  \bigl|\psi_\delta(r)\bigr|=\delta
+  \qquad\text{whenever }|r|>\delta.
+\]
+On a plateau of height \(A\), every sample whose residual still exceeds \(\delta\) therefore pulls the fit upward with force \(\delta\). That force does not grow when \(A\) grows. A plateau of height \(2\) and a plateau of height \(6\), of the same width, exert the same per-sample pull on a Huber fit that is still sitting more than \(\delta\) below them. The height \(A\) sets how far the observation lies above the background. It does not set how hard Huber is willing to climb.
+
+\subsubsection{Fourth-order balance, and the midpoint bow}
+
+The stationarity condition \eqref{eq:stat} equates that capped pull to the bendiness force,
+\begin{equation}\label{eq:plateaubalance}
+  \lambda\,(D_2^T D_2 b)_n \;\approx\; \delta
+\end{equation}
+on the plateau, for every sample whose residual is still above \(\delta\). The operator \(D_2^T D_2\) is a discrete fourth derivative: its interior stencil is \([1,-4,6,-4,1]\), as in \eqref{eq:stencil}. A smooth bow of height \(h_{\mathrm{bow}}\) spread over a width \(W\) has fourth derivative of size \(\sim h_{\mathrm{bow}}/W^4\). Balancing the two sides of \eqref{eq:plateaubalance} therefore gives
+\begin{equation}\label{eq:hbowlam}
+  h_{\mathrm{bow}} \;\propto\; \frac{\delta\, W^4}{\lambda}.
+\end{equation}
+The cutoff rule \eqref{eq:Lc} says \(\lambda\approx(L_c/2\pi)^4\). Substituting that \(\lambda\) into \eqref{eq:hbowlam} produces the height-versus-width scaling
+\begin{equation}\label{eq:hbow}
+  h_{\mathrm{bow}} \;\propto\; \delta\Bigl(\frac{W}{L_c}\Bigr)^4.
+\end{equation}
+The prefactor depends on the taper and on how much of the plateau is still in the capped regime, so \eqref{eq:hbow} is a scaling, in the same sense as the edge-bend estimate \eqref{eq:plateaubend}. The fourth power is the part that matters. Widening the plateau, or shortening \(L_c\), raises the bow quickly. The bow is the amount by which Huber climbs at the midpoint. It is set by \(\delta\), \(W\) and \(L_c\). Once the capped regime has been reached, it is not set by \(A\).
+
+\subsubsection{\texorpdfstring{Tukey rejects the plateau when \(A>c+h_{\mathrm{bow}}\)}{Tukey rejects the plateau when A exceeds c plus the bow}}
+
+After the Huber warm start, the midpoint of the plateau sits a height \(h_{\mathrm{bow}}\) above the true background, so the midpoint residual is about \(A-h_{\mathrm{bow}}\). Tukey's biweight ignores a sample only while the current residual still exceeds the cutoff \(c\). The finish can therefore reject the midpoint, and with it the rest of the plateau, when
+\begin{equation}\label{eq:tallreject}
+  A \;>\; c + h_{\mathrm{bow}}(W,L_c).
+\end{equation}
+If the midpoint residual has already fallen below \(c\), the biweight sees an inlier and the finish stays on the climbed fit.
+
+\subsubsection{A taller plateau is easier to reject}
+
+Fix the width \(W\) and the cutoff \(L_c\), and raise the height. The Huber bow \(h_{\mathrm{bow}}\) stays put, because the pull is capped. The midpoint residual \(A-h_{\mathrm{bow}}\) therefore grows with \(A\). A tall plateau clears \eqref{eq:tallreject} more easily than a moderate plateau of the same width. The moderate plateau is the dangerous one: Huber climbs most of the way, the midpoint residual drops through \(c\), and the Tukey finish never gets a residual large enough to reject.
+
+This comparison uses a Huber warm start. An ordinary \(\ell_2\) warm start does not have the same dependence on height. The quadratic influence is the residual itself, so the pull of each plateau sample grows linearly with \(A\). The ordinary smoother is linear, and its bow grows in proportion to \(A\). Raising the plateau raises the fit with it, and the leftover residual remains a similar fraction of \(A\). On the wide plateau of \cref{sec:plateauheightxp}, the ordinary midpoint bow is \(\val{PlatHPullLMod}\) at height \(\val{PlatHMod}\) and \(\val{PlatHPullLTall}\) at height \(\val{PlatHTall}\): the bow tracks the height, and the midpoint residual stays at \(\val{PlatHResidLMod}\) and \(\val{PlatHResidLTall}\), both well below \(c=\val{PlatHC}\).
+
+The same saturation shows up when the height is raised further, from \(A=\val{PlatHMod}\) to \(A=\val{PlatHScale}\). The height grows by a factor \(\val{PlatHHeightRatio}\). The ordinary bow grows by a factor \(\val{PlatHBowRatioL}\), matching that ratio. The Huber bow grows only by a factor \(\val{PlatHBowRatioH}\), from \(\val{PlatHPullHMod}\) to \(\val{PlatHPullHScale}\). The leftover Huber residual at the taller height is \(\val{PlatHResidHScale}\).
+
+\subsubsection{\texorpdfstring{Changing \(L_c\) moves the bow by the fourth power}{Changing Lc moves the bow by the fourth power}}
+
+Equation \eqref{eq:hbow} says \(h_{\mathrm{bow}}\) scales as \(L_c^{-4}\), because \(\lambda\) scales as \(L_c^4\) and the bow scales as \(1/\lambda\). Doubling \(L_c\) therefore cuts the continuum bow by \(2^4=\val{PlatHFourth}\). Halving \(L_c\) raises the continuum bow by the same factor \(\val{PlatHFourth}\). The minimum height that still clears \eqref{eq:tallreject} moves with that bow: a longer cutoff lowers \(h_{\mathrm{bow}}\) and makes a given plateau easier to reject, while a shorter cutoff raises \(h_{\mathrm{bow}}\) and lets a shorter plateau be absorbed.
+
+On the tall record of the next experiment, doubling the cutoff from \(L_c=\val{PlatHLc}\) to \(L_c=\val{PlatHTwoLc}\) reduces the measured Huber midpoint bow from \(\val{PlatHBowLc}\) to \(\val{PlatHBowTwoLc}\), a factor of \(\val{PlatHBowLcRatio}\). The bow falls, as the scaling requires. The measured factor is smaller than \(\val{PlatHFourth}\) because the finite tapered plateau is not a pure fourth-order bump, and because part of the tall plateau is still being climbed. The direction and the fourth-power origin are the content of \eqref{eq:hbow}.
+
+\subsection{Edges versus middle: why a failed plateau leaves two edge lobes}\label{sec:plateauedges}
+
+The midpoint is not the first place a wide plateau fails, and it is not the last place the residual survives.
+
+At each edge of the plateau, the clean samples immediately outside still pin the fit near the true background. The rod cannot jump. Close to those anchors the fitted background stays lower than it does at the midpoint, so the residual \(A-b\) is largest toward the edges. At the midpoint the fit is farthest from both anchors. That is where Huber's bow is highest, and where the residual \(A-b\) is smallest. The middle is therefore the first sample to drop through the Tukey cutoff \(c\).
+
+When that midpoint residual falls below \(c\), the biweight treats the middle as an inlier. The finish stays climbed onto the plateau there. The edges can still carry a residual large enough to be down-weighted, but with the middle held up the smoother has no route back to the true background. The flat top disappears from the residual. What remains is a residual with the middle collapsed and two lobes at the edges, one on each side of the absorbed plateau. That two-lobe shape is the characteristic residual of a failed plateau: a double-horn. A plateau that was rejected cleanly leaves a flat-top residual instead.
+
+The tall plateau of the same width behaves differently. Huber's capped bow still leaves the midpoint residual above \(c\). The biweight then zeros the plateau weights, the fit drops back to the true background, and the residual recovers the entire flat top.
+
+\subsection{Worked experiment: same width, two heights}\label{sec:plateauheightxp}
+
+The record is the plateau record of \cref{sec:plateauexp}, with the same background, noise seed, centre \(n=\val{PlatHCentre}\) and taper \(\alpha=\val{PlatHAlpha}\). The width is fixed at \(W=\val{PlatHW}\), so \(L_c/W=\val{PlatHRatio}\) at the chapter cutoff \(L_c=\val{PlatHLc}\). Two heights are compared:
+\begin{itemize}
+  \item a moderate height \(A=\val{PlatHMod}\), for which the midpoint residual after Huber falls below \(c\);
+  \item a tall height \(A=\val{PlatHTall}\), for which the midpoint residual after Huber stays above \(c\).
+\end{itemize}
+On the moderate record the MAD estimator returns \(\hat\sigma=\val{PlatHSigmaHat}\), so \(\delta=\val{PlatHDelta}\) and \(c=\val{PlatHC}\). The tall record gives \(c=\val{PlatHCTall}\).
+
+\Cref{fig:plateauheight} shows the two fits and the two Tukey residuals. \Cref{tab:plateauheight} records the midpoint numbers.
+\begin{itemize}
+  \item Moderate height \(A=\val{PlatHMod}\). Huber climbs by \(\val{PlatHPullHMod}\) at the midpoint. The midpoint residual after Huber is \(\val{PlatHResidHMod}\), below \(c=\val{PlatHC}\). On the flat-top shoulders the Huber residual is larger: \(\val{PlatHShoulderHLMod}\) on the left and \(\val{PlatHShoulderHRMod}\) on the right. The Tukey finish then stays on the plateau, with midpoint pull \(\val{PlatHPullTMod}\) and midpoint weight \(\val{PlatHWtTMod}\). The midpoint residual collapses to \(\val{PlatHResidTMod}\). The leftover residual sits at the two edges, reaching \(\val{PlatHEdgeTLMod}\) on the left and \(\val{PlatHEdgeTRMod}\) on the right.
+  \item Tall height \(A=\val{PlatHTall}\). Huber's capped bow is \(\val{PlatHPullHTall}\), close to the moderate bow \(\val{PlatHPullHMod}\). The midpoint residual after Huber is \(\val{PlatHResidHTall}\), which exceeds \(c=\val{PlatHCTall}\). The Tukey finish returns the midpoint pull to \(\val{PlatHPullTTall}\) and the midpoint residual to \(\val{PlatHResidTTall}\): the fit snaps back to the true background, and the residual recovers the entire flat-top plateau.
+\end{itemize}
+The gap \(A-h_{\mathrm{bow}}\) predicted by the scaling is \(\val{PlatHGapMod}\) at the moderate height and \(\val{PlatHGapTall}\) at the tall height. The measured Huber midpoint residuals, \(\val{PlatHResidHMod}\) and \(\val{PlatHResidHTall}\), sit on either side of \(c\), which is the split in \eqref{eq:tallreject}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_plateau_height.pdf}
+\caption{Same plateau width \(W=\val{PlatHW}\) and cutoff \(L_c=\val{PlatHLc}\), two heights. Left: moderate height \(A=\val{PlatHMod}\). Huber bows upward, the midpoint residual falls below \(c\), and the Tukey finish stays on the plateau. The residual loses the flat top and keeps two edge lobes. Right: tall height \(A=\val{PlatHTall}\). Huber's capped bow still leaves the midpoint residual above \(c\), so the Tukey finish returns to the true background and the residual recovers the flat-top plateau. Dashed lines on the residual panels mark \(\pm c\). The shaded band is the window support.}
+\label{fig:plateauheight}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\scriptsize
+\resizebox{\linewidth}{!}{\input{generated/ex5_height.tex}}
+\caption{Same width \(W=\val{PlatHW}\), two heights. The Huber bow is the midpoint pull \(b_n-b_n^\star\). Edge residuals are the most extreme Tukey residual on the left and right thirds of the window support. At the moderate height the middle is absorbed and the edges carry the leftover residual. At the tall height the Tukey midpoint pull falls back near zero and the residual recovers the plateau.}
+\label{tab:plateauheight}
+\end{table}
+
+\begin{example}[reading the two heights]
+Both plateaus have width \(W=\val{PlatHW}\). The moderate plateau is absorbed because Huber has already brought the midpoint residual down to \(\val{PlatHResidHMod}\). The tall plateau is rejected because the same capped bow leaves a midpoint residual of \(\val{PlatHResidHTall}\). Height helped the tall plateau: the extra height remained in the residual after Huber, and Tukey's biweight could still see it.
+\end{example}
+
+\subsection{When a wide moderate plateau cannot be avoided}
+
+A longer cutoff \(L_c\) reduces \(h_{\mathrm{bow}}\) and is the first remedy, provided the longer cutoff is still shorter than the background features the smoother must follow. When \(L_c\) cannot be increased for the whole record, three local repairs are available.
+\begin{itemize}
+  \item \textbf{Coarse-to-fine \(\lambda\) annealing.} Start from a large \(\lambda\), so the first Huber fit bridges under the plateau and leaves a residual above \(c\). Mask or down-weight the samples that the Tukey finish rejects, then repeat at the working \(\lambda\) on the remaining samples.
+  \item \textbf{Edge-bracketed masking.} The two edge lobes of a failed residual locate the plateau even when the middle has been absorbed. Bracket the stretch between those lobes, exclude it from the data term, and refit the background on the clean samples on either side.
+  \item \textbf{Smooth-plus-TV decomposition.} Split the record into a smooth background and a piecewise-constant, or otherwise blocky, component. A total-variation penalty can hold a flat-top plateau in the blocky component, while the Whittaker penalty keeps the background smooth.
+\end{itemize}
 
 \section{P-splines, and why coarse fitting rescues \texttt{float32} solvers}\label{sec:pspline}
 
@@ -1071,7 +1176,7 @@ At \(L_c=\val{PsLcNinety}\) the raw system is still factorable in \texttt{float3
 
 The banded solve is the one described in \cref{sec:loss}: form \(A=\diag(w)+\lambda K\), factor \(A=LL^T\) with a three-band lower factor, then forward- and back-substitute. Each solve is \(O(N)\). The prefix-sum scan never rebuilds a window sum from scratch.
 
-When the solve must run in \texttt{float32}, or when \(L_c\) is large enough that \(\kappa(I+\lambda D_2^T D_2)\) approaches \(1/\epsilon_{\mathrm{mach}}\), replace steps 5--8 by the P-spline algorithm of \cref{sec:pspline}: build \(B\), set \(\lambda_{\mathrm{knot}}=\lambda/h^3\), and solve the \(K\times K\) heptadiagonal system. When a flat-top defect of width \(W\) must remain in the residual, choose \(L_c\gtrsim 2W\) to \(3W\) as in \cref{sec:plateau}.
+When the solve must run in \texttt{float32}, or when \(L_c\) is large enough that \(\kappa(I+\lambda D_2^T D_2)\) approaches \(1/\epsilon_{\mathrm{mach}}\), replace steps 5--8 by the P-spline algorithm of \cref{sec:pspline}: build \(B\), set \(\lambda_{\mathrm{knot}}=\lambda/h^3\), and solve the \(K\times K\) heptadiagonal system. When a flat-top defect of width \(W\) must remain in the residual, choose \(L_c\gtrsim 2W\) to \(3W\) as in \cref{sec:plateau}. At a fixed wide width, a taller plateau is easier for a Huber-then-Tukey fit to reject, because Huber's bow saturates while the leftover residual grows with height, as in \cref{sec:plateauheight}.
 
 \subsection{Where to read more}
 

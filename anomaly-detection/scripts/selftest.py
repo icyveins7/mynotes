@@ -188,6 +188,54 @@ check('Tukey window is flat on the interior', np.allclose(w[36:45], 1.0),
       f'interior {w[36:45]}')
 check('Tukey window peak is 1', abs(w.max() - 1.0) < 1e-15)
 
+# ---- same-width plateau: moderate height fails with edge spikes; tall height recovers
+from ex5_plateau_height import (
+    WIDTH as PLAT_H_W, HEIGHT_MOD, HEIGHT_TALL, HEIGHT_SCALE, LC as PLAT_H_LC,
+    fit_record, summarise, CENTRE as PLAT_H_CENTRE,
+)
+fit_mod = fit_record(PLAT_H_W, HEIGHT_MOD)
+fit_tall = fit_record(PLAT_H_W, HEIGHT_TALL)
+st_mod = summarise(fit_mod)
+st_tall = summarise(fit_tall)
+check('moderate plateau: Huber midpoint residual below c',
+      st_mod['resid_h'] < fit_mod['c'],
+      f"rH={st_mod['resid_h']:.3f} c={fit_mod['c']:.3f}")
+check('moderate plateau: Tukey stays on the middle',
+      st_mod['pull_t'] > 0.7 * HEIGHT_MOD,
+      f"pullT={st_mod['pull_t']:.3f}")
+check('moderate plateau: Tukey residual is a double-horn',
+      abs(st_mod['edge_t_left']) > 4.0 * abs(st_mod['resid_t'])
+      and abs(st_mod['edge_t_right']) > 4.0 * abs(st_mod['resid_t']),
+      f"L/mid/R={st_mod['edge_t_left']:.3f}/{st_mod['resid_t']:.3f}/{st_mod['edge_t_right']:.3f}")
+check('moderate plateau: Huber residual larger on the flat-top shoulders',
+      st_mod['shoulder_h_left'] > st_mod['mid_h'] and st_mod['shoulder_h_right'] > st_mod['mid_h'],
+      f"shoulders {st_mod['shoulder_h_left']:.3f}, {st_mod['shoulder_h_right']:.3f} mid {st_mod['mid_h']:.3f}")
+check('tall plateau: Huber midpoint residual exceeds c',
+      st_tall['resid_h'] > fit_tall['c'],
+      f"rH={st_tall['resid_h']:.3f} c={fit_tall['c']:.3f}")
+check('tall plateau: Tukey recovers the background',
+      st_tall['pull_t'] < 0.25 and st_tall['resid_t'] > 0.7 * HEIGHT_TALL,
+      f"pullT={st_tall['pull_t']:.3f} rT={st_tall['resid_t']:.3f}")
+
+fit_hi = fit_record(PLAT_H_W, HEIGHT_SCALE)
+st_hi = summarise(fit_hi)
+huber_ratio = st_hi['pull_h'] / st_mod['pull_h']
+l2_ratio = st_hi['pull_l2'] / st_mod['pull_l2']
+height_ratio = HEIGHT_SCALE / HEIGHT_MOD
+check('Huber bow saturates as plateau height grows',
+      huber_ratio < 0.75 * height_ratio,
+      f'Huber ratio={huber_ratio:.3f} height ratio={height_ratio:.3f}')
+check('ell2 bow scales with plateau height',
+      abs(l2_ratio - height_ratio) / height_ratio < 0.08,
+      f'ell2 ratio={l2_ratio:.3f} height ratio={height_ratio:.3f}')
+
+fit_2lc = fit_record(PLAT_H_W, HEIGHT_TALL, lc=2.0 * PLAT_H_LC)
+bow_lc = float(fit_tall['b_h'][PLAT_H_CENTRE] - fit_tall['rec']['bg'][PLAT_H_CENTRE])
+bow_2lc = float(fit_2lc['b_h'][PLAT_H_CENTRE] - fit_2lc['rec']['bg'][PLAT_H_CENTRE])
+check('doubling L_c reduces the Huber plateau bow',
+      bow_2lc < bow_lc,
+      f'bow {bow_lc:.3f} -> {bow_2lc:.3f}')
+
 if not ok:
     raise SystemExit('selftest FAILED')
 print('selftest passed')
