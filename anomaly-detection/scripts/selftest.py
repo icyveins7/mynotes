@@ -5,7 +5,10 @@ from ad import (
     D2_matrix, gram_D2, gram_bands, cholesky_pent_solve, pent_bands_of_weighted,
     whittaker, solve_dense, irls_huber, irls_tukey, huber_then_tukey,
     mad_sigma, huber_weights, tukey_weights, lambda_from_Lc, frequency_response,
-    MAD_NORM, HUBER_K95, TUKEY_C95,
+    MAD_NORM, HUBER_K95, TUKEY_C95, PH_K95,
+    huber_weights_branchless, pseudo_huber_weights, pseudo_huber_rho,
+    pseudo_huber_psi, pseudo_huber_psi_prime, irls_pseudo_huber,
+    gaussian_m_efficiency, huber_psi_std, pseudo_huber_psi_std, efficiency_tuning,
     bspline_design, lambda_knot_from_Lc, pspline_whittaker, whittaker_dtype,
     raw_whittaker_matrix, pspline_matrix, condition_number_sym,
     assemble_pspline_matrix, bands_of_symmetric, cholesky_band_solve,
@@ -114,6 +117,45 @@ check('cutoff H near 1/2', abs(H - 0.5) < 0.08, f'H(wc)={H:.4f} lam={lam:.4f}')
 # ---- 95% constants
 check('Huber k 95%', abs(HUBER_K95 - 1.345) < 1e-12)
 check('Tukey c 95%', abs(TUKEY_C95 - 4.685) < 1e-12)
+
+# ---- Pseudo-Huber / Charbonnier formulae
+r_ph = np.array([0.0, 0.5, 1.0, -2.0, 4.0])
+w_ph = pseudo_huber_weights(r_ph, 1.0)
+check('Pseudo-Huber weight at 0 is 1', abs(w_ph[0] - 1.0) < 1e-15, f'w0={w_ph[0]}')
+check('Pseudo-Huber weights match 1/sqrt(1+r^2)',
+      np.allclose(w_ph, 1.0 / np.sqrt(1.0 + r_ph ** 2)), f'{w_ph}')
+check('Pseudo-Huber influence is psi = w r',
+      np.allclose(pseudo_huber_psi(r_ph, 1.0), w_ph * r_ph))
+check('Pseudo-Huber influence stays strictly below delta',
+      np.all(np.abs(pseudo_huber_psi(r_ph, 1.0)) < 1.0))
+check('Pseudo-Huber curvature is positive',
+      np.all(pseudo_huber_psi_prime(r_ph, 1.0) > 0.0))
+check('Pseudo-Huber small-r loss matches r^2/2',
+      abs(float(pseudo_huber_rho(0.02, 1.0)) - 0.5 * 0.02 ** 2) < 2e-8,
+      f'rho={float(pseudo_huber_rho(0.02, 1.0)):.8f}')
+check('branchless Huber matches library weights',
+      np.allclose(huber_weights_branchless(r_ph, 1.0), huber_weights(r_ph, 1.0)))
+b_ph, hist_ph = irls_pseudo_huber(x4, 10.0, 1.0, max_iter=40, tol=1e-12)
+check('Pseudo-Huber length-4 pull below ell2',
+      abs(b_ph[2] - 3.0) < abs(b_l2[2] - 3.0),
+      f'b_ph[2]={b_ph[2]:.4f}')
+check('Pseudo-Huber IRLS converged', hist_ph[-1]['db'] < 1e-12 or len(hist_ph) < 40,
+      f'iters={len(hist_ph)-1} db={hist_ph[-1]["db"]}')
+
+k_h, are_h = efficiency_tuning(huber_psi_std, target=0.95)
+k_ph, are_ph = efficiency_tuning(pseudo_huber_psi_std, target=0.95)
+check('Huber efficiency root recovers 1.345', abs(k_h - 1.345) < 5e-4,
+      f'k={k_h:.6f} ARE={are_h:.6f}')
+check('Pseudo-Huber 95% root rounds to PH_K95', abs(round(k_ph, 4) - PH_K95) < 1e-12,
+      f'k={k_ph:.6f} ARE={are_ph:.6f}')
+psi_b, dpsi_b = pseudo_huber_psi_std(PH_K95)
+are_book = gaussian_m_efficiency(psi_b, dpsi_b)[0]
+psi_hb, dpsi_hb = huber_psi_std(PH_K95)
+are_h_phk = gaussian_m_efficiency(psi_hb, dpsi_hb, breaks=(-PH_K95, PH_K95))[0]
+check('Huber ARE at the Pseudo-Huber constant', abs(are_h_phk - 0.9437) < 5e-4,
+      f'ARE={are_h_phk:.6f}')
+check('Pseudo-Huber ARE at PH_K95 is 95%', abs(are_book - 0.95) < 5e-5,
+      f'ARE={are_book:.6f}')
 
 # ---- B-spline partition of unity, local support, non-negativity
 B, knots = bspline_design(64, 8.0)

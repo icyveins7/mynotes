@@ -7,10 +7,13 @@ so D2 is (N-2) x N. The Gram matrix K = D2^T D2 is symmetric pentadiagonal.
 import numpy as np
 from math import sqrt
 
-# Phi^{-1}(0.75) and the two classic 95%-efficiency tuning constants
+# Phi^{-1}(0.75) and the classic 95%-efficiency tuning constants.
+# PH_K95 is the Pseudo-Huber root of the asymptotic-efficiency equation,
+# computed by scripts/ex6_charbonnier.py and checked in selftest.py.
 MAD_NORM = 0.6744897501960817
 HUBER_K95 = 1.345
 TUKEY_C95 = 4.685
+PH_K95 = 1.2871
 
 
 def D2_matrix(N):
@@ -123,6 +126,40 @@ def huber_weights(r, delta):
     return w
 
 
+def huber_weights_branchless(r, delta):
+    """Branchless Huber weights: delta / max(|r|, delta). Equals 1 at r = 0."""
+    a = np.abs(np.asarray(r, float))
+    return float(delta) / np.maximum(a, float(delta))
+
+
+def pseudo_huber_rho(r, delta):
+    """Pseudo-Huber loss delta^2 (sqrt(1+(r/delta)^2) - 1)."""
+    r = np.asarray(r, float)
+    d = float(delta)
+    return d * d * (np.sqrt(1.0 + (r / d) ** 2) - 1.0)
+
+
+def pseudo_huber_psi(r, delta):
+    """Influence r / sqrt(1+(r/delta)^2)."""
+    r = np.asarray(r, float)
+    d = float(delta)
+    return r / np.sqrt(1.0 + (r / d) ** 2)
+
+
+def pseudo_huber_psi_prime(r, delta):
+    """Second derivative (1+(r/delta)^2)^{-3/2}."""
+    r = np.asarray(r, float)
+    d = float(delta)
+    return (1.0 + (r / d) ** 2) ** (-1.5)
+
+
+def pseudo_huber_weights(r, delta):
+    """IRLS weights 1/sqrt(1+(r/delta)^2). Defined at r = 0, no guard."""
+    r = np.asarray(r, float)
+    d = float(delta)
+    return 1.0 / np.sqrt(1.0 + (r / d) ** 2)
+
+
 def tukey_weights(r, c):
     a = np.abs(r)
     w = np.zeros_like(a)
@@ -164,6 +201,10 @@ def irls_huber(x, lam, delta, **kw):
     return irls(x, lam, lambda r: huber_weights(r, delta), **kw)
 
 
+def irls_pseudo_huber(x, lam, delta, **kw):
+    return irls(x, lam, lambda r: pseudo_huber_weights(r, delta), **kw)
+
+
 def irls_tukey(x, lam, c, b0=None, **kw):
     # Tukey IRLS can stall if a weight is exactly 0 and the remaining samples
     # still leave a 2-dimensional kernel of D2; a tiny floor keeps A SPD.
@@ -175,6 +216,12 @@ def huber_then_tukey(x, lam, delta, c, **kw):
     b_h, hist_h = irls_huber(x, lam, delta, **kw)
     b_t, hist_t = irls_tukey(x, lam, c, b0=b_h, **kw)
     return b_h, hist_h, b_t, hist_t
+
+
+def pseudo_huber_then_tukey(x, lam, delta, c, **kw):
+    b_p, hist_p = irls_pseudo_huber(x, lam, delta, **kw)
+    b_t, hist_t = irls_tukey(x, lam, c, b0=b_p, **kw)
+    return b_p, hist_p, b_t, hist_t
 
 
 def mad_sigma(x):
@@ -533,6 +580,10 @@ def pspline_huber(x, Lc, h, delta, **kw):
     return pspline_irls(x, Lc, h, lambda r: huber_weights(r, delta), **kw)
 
 
+def pspline_pseudo_huber(x, Lc, h, delta, **kw):
+    return pspline_irls(x, Lc, h, lambda r: pseudo_huber_weights(r, delta), **kw)
+
+
 def pspline_tukey(x, Lc, h, c, theta0=None, **kw):
     kw.setdefault('floor', 1e-12)
     return pspline_irls(x, Lc, h, lambda r: tukey_weights(r, c),
@@ -545,6 +596,87 @@ def pspline_huber_then_tukey(x, Lc, h, delta, c, **kw):
         x, Lc, h, c, theta0=hist_h[-1]['theta'], **kw
     )
     return b_h, hist_h, b_t, hist_t, B, lam_knot
+
+
+def gaussian_m_efficiency(psi, dpsi, breaks=()):
+    """Asymptotic efficiency of a location M-estimator versus the Gaussian MLE.
+
+    For Z ~ N(0, 1),
+        ARE = (E[psi'(Z)])^2 / E[psi(Z)^2].
+    The inputs are callables on a NumPy array of standardised residuals.
+    `breaks` lists discontinuities, such as the Huber threshold, so the
+    quadrature does not step across a jump in psi'.
+    """
+    from scipy.integrate import quad
+    from scipy.stats import norm
+
+    def psi2_density(z):
+        return float(np.asarray(psi(np.array([z]))).reshape(-1)[0] ** 2) * norm.pdf(z)
+
+    def dpsi_density(z):
+        return float(np.asarray(dpsi(np.array([z]))).reshape(-1)[0]) * norm.pdf(z)
+
+    def integrate(fn):
+        edges = [-np.inf, *sorted(float(b) for b in breaks), np.inf]
+        total, err = 0.0, 0.0
+        for a, b in zip(edges[:-1], edges[1:]):
+            if a == b:
+                continue
+            val, e = quad(fn, a, b, epsabs=1e-12, limit=400)
+            total += val
+            err += e
+        return total, err
+
+    e_psi2, err_psi2 = integrate(psi2_density)
+    e_dpsi, err_dpsi = integrate(dpsi_density)
+    are = (e_dpsi ** 2) / e_psi2
+    return float(are), float(e_dpsi), float(e_psi2), float(err_psi2), float(err_dpsi)
+
+
+def huber_psi_std(k):
+    def psi(z):
+        z = np.asarray(z, float)
+        return np.clip(z, -k, k)
+
+    def dpsi(z):
+        z = np.asarray(z, float)
+        return (np.abs(z) <= k).astype(float)
+
+    return psi, dpsi
+
+
+def pseudo_huber_psi_std(k):
+    def psi(z):
+        return pseudo_huber_psi(z, k)
+
+    def dpsi(z):
+        return pseudo_huber_psi_prime(z, k)
+
+    return psi, dpsi
+
+
+def efficiency_tuning(psi_std_factory, target=0.95, lo=0.2, hi=8.0, steps=60):
+    """Smallest-bracket root of ARE(k) = target, by bisection.
+
+    ARE increases with k for Huber and Pseudo-Huber on the bracket used here.
+    """
+    def are_at(k):
+        psi, dpsi = psi_std_factory(k)
+        # Huber's psi' jumps at +/- k. Pseudo-Huber is smooth, and passing the
+        # same points does not change a smooth integral.
+        return gaussian_m_efficiency(psi, dpsi, breaks=(-k, k))[0]
+
+    a_lo, a_hi = are_at(lo), are_at(hi)
+    if not (a_lo < target < a_hi):
+        raise ValueError(f'efficiency bracket failed: ARE({lo})={a_lo}, ARE({hi})={a_hi}')
+    for _ in range(steps):
+        mid = 0.5 * (lo + hi)
+        if are_at(mid) < target:
+            lo = mid
+        else:
+            hi = mid
+    k = 0.5 * (lo + hi)
+    return k, are_at(k)
 
 
 def condition_number_sym(A):

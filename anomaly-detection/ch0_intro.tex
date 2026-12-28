@@ -28,6 +28,8 @@ The rest of the chapter derives the method. Derivations are written in steps, wi
 
 \Cref{ch:huber} is the first method: robust Whittaker smoothing by Huber iteratively reweighted least squares (IRLS), with a Tukey finish, used as a background estimator whose residual is then scored for anomalies. The same chapter also treats flat-top plateau anomalies, and the P-spline reformulation that keeps the banded solve honest in \texttt{float32}.
 
+\Cref{ch:ph} is the second method. It keeps that Whittaker smoother, the MAD scale, the P-spline system and the residual detector, and replaces Huber's loss by the smooth Charbonnier / Pseudo-Huber loss. The new derivations are the pieces that change: the loss and its two limits, the influence and the curvature, the IRLS weight, the \(95\%\) tuning constant, and the way a flat plateau and a Tukey finish respond.
+
 \section{Notation used across chapters}
 
 \begin{center}
@@ -43,6 +45,7 @@ D_1,\,D_2 & first- and second-difference matrices\\
 \lambda & Whittaker smoothing parameter\\
 L_c & cutoff wavelength associated with \(\lambda\), in samples\\
 \delta & Huber threshold\\
+\delta_{\mathrm{PH}} & Pseudo-Huber threshold, in the same units as \(\delta\)\\
 c & Tukey (bisquare) cutoff\\
 B,\,\theta & B-spline design matrix and knot coefficients, \(b=B\theta\)\\
 h & knot spacing of a P-spline grid, in samples\\

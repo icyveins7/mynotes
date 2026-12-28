@@ -1,18 +1,19 @@
 # Anomaly detection: annotated lecture notes
 
-Living notes on non-ML anomaly detection for 1D signals. Each chapter covers one method. Chapter 1 is Huber IRLS robust Whittaker smoothing for background removal, including flat-top plateau anomalies, the height-versus-width scaling of a plateau bow, and a P-spline rescue for `float32` solvers.
+Living notes on non-ML anomaly detection for 1D signals. Each chapter covers one method. Chapter 1 is the problem statement. Chapter 2 is Huber IRLS robust Whittaker smoothing for background removal, including flat-top plateau anomalies, the height-versus-width scaling of a plateau bow, and a P-spline rescue for `float32` solvers. Chapter 3 is Charbonnier / Pseudo-Huber IRLS: the same smoother with a smooth, strictly convex loss.
 
 Contents
 - `anomaly_detection.pdf`: the compiled notes (not stored in git; attached to the GitHub release)
 - `anomaly_detection.tex`: main file (preamble, boxes, TikZ styles). It inputs:
   - `ch0_intro.tex`: problem statement and chapter format
-  - `ch1_huber_irls.tex`: Chapter 1, Huber IRLS / robust Whittaker smoothing, plateau anomalies including height scaling and edge-lobe failures, and P-splines
-  - future chapters plug in after Chapter 1, one file per method
+  - `ch1_huber_irls.tex`: Chapter 2, Huber IRLS / robust Whittaker smoothing, plateau anomalies including height scaling and edge-lobe failures, and P-splines
+  - `ch2_charbonnier.tex`: Chapter 3, Charbonnier / Pseudo-Huber IRLS, the 95% tuning constant, and the same plateau and P-spline experiments with the smooth weight
+  - future chapters plug in after Chapter 3, one file per method
 - `scripts/`: Python that produces every number, table and plot in the notes
   - `ad.py`: library (second differences, banded pentadiagonal solve, Whittaker smoother, Huber/Tukey IRLS, MAD scale, multi-scale chi-squared scores, B-splines and P-splines)
   - `selftest.py`: banded vs dense solve, length-4 example, MAD accuracy, weight formulae, B-spline and P-spline checks
   - `signal.py`: the realistic 1D record used by Example 2 and the figures
-  - `ex1_length4.py`, `ex2_realistic.py`, `ex3_pspline.py`, `ex4_plateau.py`, `ex5_plateau_height.py`: the worked examples and the `float32` / plateau experiments
+  - `ex1_length4.py`, `ex2_realistic.py`, `ex3_pspline.py`, `ex4_plateau.py`, `ex5_plateau_height.py`, `ex6_charbonnier.py`: the worked examples and the `float32` / plateau / Pseudo-Huber experiments
   - `fig_all.py`: the original four matplotlib figures; the P-spline and plateau figures are written by `ex3_pspline.py`, `ex4_plateau.py` and `ex5_plateau_height.py`
   - `texout.py`: writes tables and `\\val{...}` macros into `generated/`
   - `make_all.py`: runs everything in the correct order
