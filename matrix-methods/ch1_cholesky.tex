@@ -1,0 +1,1148 @@
+\chapter{Cholesky Factorization}\label{ch:cholesky}
+
+The method of this chapter factors a symmetric positive definite matrix as \(A=LL^T\), with \(L\) lower triangular and \(L_{ii}>0\). Once \(L\) is known, the linear system \(Ax=b\) is two triangular solves, the determinant is a product of the diagonal of \(L\), and a correlated Gaussian sample is a triangular multiply. The derivation below starts from the product \(LL^T\), then repeats the same algebra in block form, then shows why a banded matrix stays banded, and finally explains why LAPACK does not run the textbook scalar loop on a large dense matrix.
+
+Readers who have not yet worked through triangular solves, SPD matrices, and the \(LDL^T\) bridge should read the Preliminary Reading chapter first.
+
+\section{When to use Cholesky, and the pros and cons}\label{sec:whenchol}
+
+\subsection{Target scenario}
+
+Use Cholesky when \(A\in\R^{n\times n}\) is symmetric positive definite and one of the following is required.
+\begin{itemize}
+  \item Solve \(Ax=b\), or solve \(AX=B\) for several right-hand sides, by computing \(L\) once and then running forward and backward substitution.
+  \item Apply \(A^{-1}\) to a block of vectors, i.e.\ compute \(A^{-1}B\), by solving \(AX=B\).
+  \item Evaluate the log-determinant
+    \begin{equation}\label{eq:logdet}
+      \log\det A
+      \;=\;
+      2\sum_{i=1}^{n} \log L_{ii},
+    \end{equation}
+    which follows from \(\det A=(\det L)^2=(\prod_i L_{ii})^2\) and \(L_{ii}>0\).
+  \item Draw a correlated Gaussian sample. If \(z\sim\mathcal N(0,I)\) and \(A=LL^T\), then \(x=\mu+Lz\) has mean \(\mu\) and covariance \(A\).
+  \item Test whether a symmetric matrix is SPD: attempt the factorisation, and declare failure at the first non-positive pivot.
+\end{itemize}
+
+\subsection{Pros, in concrete terms}
+
+\begin{itemize}
+  \item \textbf{Half the flops of LU.} Dense Cholesky costs \(\tfrac13 n^3\) flops in the leading term, against \(\tfrac23 n^3\) for LU. The factor of one half is derived in \cref{sec:cholflops}.
+  \item \textbf{Half the memory.} Only one triangle of \(A\) needs to be stored, and \(L\) can overwrite that triangle in place.
+  \item \textbf{No pivoting.} SPD structure keeps every pivot positive and bounds the entries of \(L\) by the square roots of the diagonal of \(A\). The factorisation is unconditionally backward stable.
+  \item \textbf{Clean failure.} If \(A\) is not SPD, the algorithm stops at the first diagonal formula whose argument is not positive. There is no silent continuation with a meaningless factor.
+  \item \textbf{Banded structure is preserved.} If \(A\) has half-bandwidth \(p\), then \(L\) has half-bandwidth \(p\), with zero fill-in outside the band. For pentadiagonal systems the factorisation is \(O(n)\).
+\end{itemize}
+
+\subsection{Cons, in concrete terms}
+
+\begin{itemize}
+  \item \textbf{The matrix must be SPD.} Symmetry alone is not enough. An indefinite matrix produces a negative argument under a square root. A singular SPD-looking matrix produces a zero pivot.
+  \item \textbf{Ill-conditioning still hurts.} Backward stability says the computed \(L\) is the exact factor of a nearby matrix. If \(\kappa(A)=\|A\|_2\|A^{-1}\|_2\) is huge, the solution of \(Ax=b\) can still lose many digits.
+  \item \textbf{Dense storage is \(O(n^2)\).} A large sparse SPD matrix should not be densified. Sparse Cholesky is a different algorithm, sketched in \cref{sec:sparse}.
+\end{itemize}
+
+\begin{caution}[symmetry is not optional]
+If \(A\) is SPD in exact arithmetic but the stored array is slightly nonsymmetric because of earlier rounding, a Cholesky routine that reads only one triangle will silently ignore the other. Form \(A\) in a way that is symmetric by construction, or average \(A\) with \(A^T\) before factoring.
+\end{caution}
+
+\section{Entry-by-entry derivation from \texorpdfstring{\(A=LL^T\)}{A = L L transpose}}\label{sec:entry}
+
+\subsection{\texorpdfstring{The product formula for \((LL^T)_{ij}\)}{The product formula for (L L transpose) ij}}
+
+Let \(L\) be lower triangular. The product \(A=LL^T\) has entries
+\begin{equation}\label{eq:lltprod}
+  A_{ij}
+  \;=\;
+  (LL^T)_{ij}
+  \;=\;
+  \sum_{k=1}^{n} L_{ik} (L^T)_{kj}
+  \;=\;
+  \sum_{k=1}^{n} L_{ik} L_{jk}.
+\end{equation}
+The summand vanishes unless \(k\le i\) and \(k\le j\), because \(L_{ik}=0\) for \(k>i\) and \(L_{jk}=0\) for \(k>j\). Therefore
+\begin{equation}\label{eq:lltmin}
+  A_{ij}
+  \;=\;
+  \sum_{k=1}^{\min(i,j)} L_{ik} L_{jk}.
+\end{equation}
+The upper triangle of \(A\) repeats the lower triangle, so it is enough to impose \eqref{eq:lltmin} for \(i\ge j\).
+
+\subsection{\texorpdfstring{Multiplying out a \(3\times 3\) factor}{Multiplying out a 3x3 factor}}
+
+Write
+\[
+  L
+  \;=\;
+  \begin{bmatrix}
+    L_{11} & 0 & 0 \\
+    L_{21} & L_{22} & 0 \\
+    L_{31} & L_{32} & L_{33}
+  \end{bmatrix}.
+\]
+The six independent entries of \(LL^T\) are
+\begin{align}
+  A_{11} &= L_{11}^2, \label{eq:a11}\\
+  A_{21} &= L_{21} L_{11}, \label{eq:a21}\\
+  A_{22} &= L_{21}^2 + L_{22}^2, \label{eq:a22}\\
+  A_{31} &= L_{31} L_{11}, \label{eq:a31}\\
+  A_{32} &= L_{31} L_{21} + L_{32} L_{22}, \label{eq:a32}\\
+  A_{33} &= L_{31}^2 + L_{32}^2 + L_{33}^2. \label{eq:a33}
+\end{align}
+Each line is \eqref{eq:lltmin} with the upper limit written out.
+
+\subsection{\texorpdfstring{Multiplying out a \(4\times 4\) factor}{Multiplying out a 4x4 factor}}
+
+The same expansion one size larger is
+\begin{align}
+  A_{11} &= L_{11}^2, \notag\\
+  A_{21} &= L_{21} L_{11}, \notag\\
+  A_{22} &= L_{21}^2 + L_{22}^2, \notag\\
+  A_{31} &= L_{31} L_{11}, \notag\\
+  A_{32} &= L_{31} L_{21} + L_{32} L_{22}, \notag\\
+  A_{33} &= L_{31}^2 + L_{32}^2 + L_{33}^2, \notag\\
+  A_{41} &= L_{41} L_{11}, \notag\\
+  A_{42} &= L_{41} L_{21} + L_{42} L_{22}, \notag\\
+  A_{43} &= L_{41} L_{31} + L_{42} L_{32} + L_{43} L_{33}, \notag\\
+  A_{44} &= L_{41}^2 + L_{42}^2 + L_{43}^2 + L_{44}^2. \label{eq:a4}
+\end{align}
+The pattern is now visible: the diagonal equation for \(A_{jj}\) contains a square \(L_{jj}^2\) plus squares of earlier entries of row \(j\); the subdiagonal equation for \(A_{ij}\) contains the product \(L_{ij}L_{jj}\) plus products of earlier entries of rows \(i\) and \(j\).
+
+\subsection{The diagonal formula}
+
+Fix a column index \(j\), and assume columns \(1,\dots,j-1\) of \(L\) are already known. The diagonal identity \eqref{eq:lltmin} with \(i=j\) reads
+\begin{equation}\label{eq:ajj}
+  A_{jj}
+  \;=\;
+  \sum_{k=1}^{j} L_{jk}^2
+  \;=\;
+  \sum_{k=1}^{j-1} L_{jk}^2
+  \;+\;
+  L_{jj}^2.
+\end{equation}
+Isolate the unknown square:
+\begin{equation}\label{eq:ljj2}
+  L_{jj}^2
+  \;=\;
+  A_{jj} - \sum_{k=1}^{j-1} L_{jk}^2.
+\end{equation}
+The positive-square-root convention \(L_{jj}>0\) then gives
+\begin{equation}\label{eq:ljj}
+  L_{jj}
+  \;=\;
+  \sqrt{A_{jj} - \sum_{k=1}^{j-1} L_{jk}^2}.
+\end{equation}
+For \(j=1\) the sum is empty and \(L_{11}=\sqrt{A_{11}}\).
+
+\subsection{The subdiagonal formula}
+
+Now fix \(i>j\). The identity \eqref{eq:lltmin} reads
+\begin{equation}\label{eq:aij}
+  A_{ij}
+  \;=\;
+  \sum_{k=1}^{j} L_{ik} L_{jk}
+  \;=\;
+  \sum_{k=1}^{j-1} L_{ik} L_{jk}
+  \;+\;
+  L_{ij} L_{jj}.
+\end{equation}
+Isolate the unknown entry \(L_{ij}\):
+\begin{align}
+  L_{ij} L_{jj}
+  &= A_{ij} - \sum_{k=1}^{j-1} L_{ik} L_{jk}, \notag\\
+  L_{ij}
+  &= \frac{1}{L_{jj}}\Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} L_{jk}\Biggr).
+  \label{eq:lij}
+\end{align}
+The division is legitimate as soon as \(L_{jj}>0\).
+
+\begin{keyresult}[Cholesky formulae]
+If \(A=LL^T\) with \(L\) lower triangular and \(L_{jj}>0\), then
+\[
+  L_{jj}
+  \;=\;
+  \sqrt{A_{jj} - \sum_{k=1}^{j-1} L_{jk}^2},
+  \qquad
+  L_{ij}
+  \;=\;
+  \frac{1}{L_{jj}}\Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} L_{jk}\Biggr)
+  \quad(i>j).
+\]
+\end{keyresult}
+
+\subsection{Why the square-root argument is positive for SPD matrices}
+
+The derivation so far assumed that a factor \(L\) exists. For an SPD matrix the argument of every square root is positive, so the formulae can be executed without leaving the reals. The clean proof is the Schur-complement induction of \cref{sec:schur}: after \(j-1\) successful columns, the trailing diagonal entry of the updated matrix is a quadratic form of \(A\) and is therefore positive.
+
+\subsection{Cholesky--Crout: column by column}
+
+The \emph{Cholesky--Crout} ordering computes \(L\) one column at a time. For \(j=1,\dots,n\):
+\begin{enumerate}
+  \item compute \(L_{jj}\) from \eqref{eq:ljj};
+  \item compute \(L_{ij}\) from \eqref{eq:lij} for every \(i=j+1,\dots,n\).
+\end{enumerate}
+Column \(j\) uses only columns \(1,\dots,j-1\). This is the ordering implemented by the unblocked kernel in the accompanying scripts.
+
+\subsection{Cholesky--Banachiewicz: row by row}
+
+The \emph{Cholesky--Banachiewicz} ordering computes \(L\) one row at a time. For \(i=1,\dots,n\):
+\begin{enumerate}
+  \item compute \(L_{ij}\) from \eqref{eq:lij} for every \(j=1,\dots,i-1\);
+  \item compute \(L_{ii}\) from \eqref{eq:ljj}.
+\end{enumerate}
+Row \(i\) uses only rows \(1,\dots,i-1\). The two orderings perform the same arithmetic operations in a different sequence, and they produce the same factor. The self-test checks that the two implementations agree to rounding error.
+
+\begin{remark}[left-looking, right-looking, and Crout]
+Column-oriented language sometimes calls Crout \emph{left-looking}: column \(j\) is computed from the already-finished columns to its left. The blocked algorithm of \cref{sec:modern} is \emph{right-looking}: after a panel is finished, its effect is immediately applied to the trailing submatrix on the right.
+\end{remark}
+
+\section{Exact flop count of dense Cholesky}\label{sec:cholflops}
+
+\subsection{Flops in column \texorpdfstring{\(j\)}{j}}
+
+Count every multiplication, addition, division and square root as one flop. In column \(j\):
+\begin{itemize}
+  \item the diagonal formula \eqref{eq:ljj} costs \(j-1\) multiplications, \(j-1\) subtractions and one square root, hence \(2j-1\) flops;
+  \item each of the \(n-j\) subdiagonal formulae \eqref{eq:lij} costs \(j-1\) multiplications, \(j-1\) subtractions and one division, hence \(2j-1\) flops.
+\end{itemize}
+Column \(j\) therefore costs
+\begin{equation}\label{eq:colflops}
+  (2j-1) + (n-j)(2j-1)
+  \;=\;
+  (2j-1)(n-j+1)
+\end{equation}
+flops.
+
+\subsection{Summing over columns}
+
+Let \(k=n-j+1\). As \(j\) runs from \(1\) to \(n\), the index \(k\) runs from \(n\) down to \(1\), and \(2j-1=2n-2k+1\). The total is
+\begin{align}
+  \sum_{j=1}^{n} (2j-1)(n-j+1)
+  &= \sum_{k=1}^{n} \bigl((2n+1)k - 2k^2\bigr) \notag\\
+  &= (2n+1)\frac{n(n+1)}{2} - 2\cdot\frac{n(n+1)(2n+1)}{6} \notag\\
+  &= n(n+1)(2n+1)\Biggl(\frac12 - \frac13\Biggr) \notag\\
+  &= \frac{n(n+1)(2n+1)}{6}.
+  \label{eq:flopchol}
+\end{align}
+The exact count is therefore \(n(n+1)(2n+1)/6\). For \(n=4\) this is \(\val{ExOneFlops}\); for \(n=100\) it is \(\val{FlopCholHundred}\); for \(n=1000\) it is \(\val{FlopCholThousand}\).
+
+\subsection{The leading term, and the comparison with LU}
+
+Expanding \eqref{eq:flopchol} gives
+\[
+  \frac{n(n+1)(2n+1)}{6}
+  \;=\;
+  \tfrac13 n^3 + \tfrac12 n^2 + \tfrac16 n.
+\]
+The leading term is \(\tfrac13 n^3\). Dense LU costs \(\tfrac23 n^3\) in the leading term, so Cholesky is half the arithmetic. After the factorisation, both methods finish with triangular solves at \(O(n^2)\) cost, which does not change the leading comparison.
+
+\section{The outer-product and Schur-complement view}\label{sec:schur}
+
+\subsection{\texorpdfstring{The \(1\times(n-1)\) block partition}{The 1 x (n-1) block partition}}
+
+Partition \(A\) and \(L\) as
+\begin{equation}\label{eq:part1}
+  A
+  \;=\;
+  \begin{bmatrix}
+    \alpha & v^T \\
+    v & B
+  \end{bmatrix},
+  \qquad
+  L
+  \;=\;
+  \begin{bmatrix}
+    \ell & 0 \\
+    l & L_{22}
+  \end{bmatrix},
+\end{equation}
+where \(\alpha=A_{11}\) is a scalar, \(v\in\R^{n-1}\), and \(B\in\R^{(n-1)\times(n-1)}\). The product \(LL^T\) is
+\begin{equation}\label{eq:blockprod}
+  LL^T
+  \;=\;
+  \begin{bmatrix}
+    \ell & 0 \\
+    l & L_{22}
+  \end{bmatrix}
+  \begin{bmatrix}
+    \ell & l^T \\
+    0 & L_{22}^T
+  \end{bmatrix}
+  \;=\;
+  \begin{bmatrix}
+    \ell^2 & \ell\, l^T \\
+    \ell\, l & ll^T + L_{22} L_{22}^T
+  \end{bmatrix}.
+\end{equation}
+
+\subsection{Reading off the first column of \texorpdfstring{\(L\)}{L}}
+
+Equate the top-left entries of \(A\) and \(LL^T\):
+\begin{equation}\label{eq:ell}
+  \ell^2 = \alpha
+  \qquad\Rightarrow\qquad
+  \ell = \sqrt{\alpha},
+\end{equation}
+taking the positive root. Equate the first column below the diagonal:
+\begin{equation}\label{eq:lvec}
+  \ell\, l = v
+  \qquad\Rightarrow\qquad
+  l = \frac{v}{\ell}.
+\end{equation}
+These are the \(j=1\) cases of \eqref{eq:ljj} and \eqref{eq:lij}.
+
+\subsection{The Schur complement appears}
+
+Equate the trailing blocks:
+\begin{align}
+  B
+  &= ll^T + L_{22} L_{22}^T, \notag\\
+  L_{22} L_{22}^T
+  &= B - ll^T
+  = B - \frac{vv^T}{\alpha}.
+  \label{eq:schur}
+\end{align}
+The matrix
+\begin{equation}\label{eq:schurdef}
+  S \;:=\; B - \frac{vv^T}{\alpha}
+\end{equation}
+is the \emph{Schur complement} of \(\alpha\) in \(A\). Cholesky of \(A\) is therefore: take the square root of the first pivot, scale the first column, form the Schur complement, and repeat on \(S\). The outer product \(ll^T\) is a rank-1 update of the trailing matrix.
+
+\begin{intuition}[one column of \(L\) peels off one rank-1 piece of \(A\)]
+The first column of \(L\) accounts for every entry of \(A\) that touches index \(1\). What remains in the trailing block is exactly the quadratic form of \(A\) on vectors whose first coordinate has been chosen to eliminate the coupling to index \(1\). That remainder is the Schur complement, and it is a smaller copy of the original problem.
+\end{intuition}
+
+\subsection{If \texorpdfstring{\(A\)}{A} is SPD, the Schur complement is SPD}
+
+\begin{proposition}\label{prop:schurspd}
+If \(A\) is SPD, then \(\alpha>0\) and the Schur complement \(S=B-vv^T/\alpha\) is SPD.
+\end{proposition}
+
+\begin{proof}
+The diagonal entry \(\alpha=e_1^T A e_1\) is positive. Let \(z\in\R^{n-1}\) be any nonzero vector, and define
+\begin{equation}\label{eq:schurx}
+  x
+  \;=\;
+  \begin{bmatrix}
+    -v^T z/\alpha \\
+    z
+  \end{bmatrix}
+  \in\R^n.
+\end{equation}
+The vector \(x\) is nonzero because its trailing block is \(z\neq 0\). Expand the quadratic form:
+\begin{align}
+  x^T A x
+  &=
+  \begin{bmatrix}
+    -v^T z/\alpha & z^T
+  \end{bmatrix}
+  \begin{bmatrix}
+    \alpha & v^T \\
+    v & B
+  \end{bmatrix}
+  \begin{bmatrix}
+    -v^T z/\alpha \\
+    z
+  \end{bmatrix} \notag\\
+  &=
+  \bigl(-v^T z/\alpha\bigr)\alpha\bigl(-v^T z/\alpha\bigr)
+  + 2\bigl(-v^T z/\alpha\bigr) v^T z
+  + z^T B z \notag\\
+  &=
+  \frac{(v^T z)^2}{\alpha}
+  - 2\frac{(v^T z)^2}{\alpha}
+  + z^T B z \notag\\
+  &=
+  z^T B z - \frac{(v^T z)^2}{\alpha} \notag\\
+  &=
+  z^T\Biggl(B - \frac{vv^T}{\alpha}\Biggr)z
+  \;=\;
+  z^T S z.
+  \label{eq:schurquad}
+\end{align}
+Positive definiteness of \(A\) gives \(x^T A x>0\), hence \(z^T S z>0\). Symmetry of \(S\) is inherited from symmetry of \(A\). Therefore \(S\) is SPD.
+\end{proof}
+
+\subsection{Inductive existence and uniqueness}
+
+\begin{proposition}\label{prop:exist}
+Every SPD matrix \(A\in\R^{n\times n}\) has a unique Cholesky factorisation \(A=LL^T\) with \(L\) lower triangular and \(L_{ii}>0\).
+\end{proposition}
+
+\begin{proof}
+Proceed by induction on \(n\). For \(n=1\), \(A=[\alpha]\) with \(\alpha>0\), and \(L=[\sqrt{\alpha}]\) is the unique positive factor.
+
+Assume the claim holds in dimension \(n-1\). Let \(A\) be SPD of size \(n\), partitioned as in \eqref{eq:part1}. Then \(\ell=\sqrt{\alpha}\) is uniquely determined and positive, and \(l=v/\ell\) is uniquely determined. By \cref{prop:schurspd} the Schur complement \(S\) is SPD of size \(n-1\), so by the inductive hypothesis there is a unique lower-triangular \(L_{22}\) with positive diagonal such that \(S=L_{22}L_{22}^T\). The block matrix \(L\) of \eqref{eq:part1} is then a Cholesky factor of \(A\), and every block was forced, so the factor is unique.
+\end{proof}
+
+Uniqueness is the reason one may speak of \emph{the} Cholesky factor. The sign convention \(L_{ii}>0\) is essential: without it, one could flip the sign of any column of \(L\).
+
+\section{Worked \texorpdfstring{\(4\times 4\)}{4x4} example}\label{sec:ex4}
+
+\begin{example}[integer Cholesky factor, then a full solve]
+The matrix
+\[
+  A
+  \;=\;
+  \input{generated/ex1_A.tex}
+\]
+is SPD: its eigenvalues are \(\val{ExOneEig1}\), \(\val{ExOneEig2}\), \(\val{ExOneEig3}\) and \(\val{ExOneEig4}\), and its leading principal minors are \(\val{ExOneMinor1}\), \(\val{ExOneMinor2}\), \(\val{ExOneMinor3}\) and \(\val{ExOneMinor4}\). The right-hand side is \(b=(\val{ExOneB1},\val{ExOneB2},\val{ExOneB3},\val{ExOneB4})^T\). The factorisation and the solve are written out entry by entry below. The factor has integer entries, so every intermediate value is an integer.
+\end{example}
+
+\subsection{Column 1}
+
+The first diagonal formula has an empty sum:
+\begin{align*}
+  L_{11}
+  &= \sqrt{A_{11}}
+  = \sqrt{\val{ExOneA11}}
+  = \val{ExOneL11}.
+\end{align*}
+The three subdiagonal entries of column~1 are divisions by \(L_{11}\):
+\begin{align*}
+  L_{21} &= A_{21}/L_{11} = \val{ExOneA21}/\val{ExOneL11} = \val{ExOneL21},\\
+  L_{31} &= A_{31}/L_{11} = \val{ExOneA31}/\val{ExOneL11} = \val{ExOneL31},\\
+  L_{41} &= A_{41}/L_{11} = \val{ExOneA41}/\val{ExOneL11} = \val{ExOneL41}.
+\end{align*}
+
+\subsection{Column 2}
+
+The diagonal argument is
+\begin{align*}
+  A_{22} - L_{21}^2
+  &= \val{ExOneA22} - \val{ExOneL21}^2
+  = \val{ExOneA22} - 1
+  = \val{ExOneStepL22arg},
+\end{align*}
+so
+\[
+  L_{22}
+  \;=\;
+  \sqrt{\val{ExOneStepL22arg}}
+  \;=\;
+  \val{ExOneL22}.
+\]
+The two remaining entries of column~2 are
+\begin{align*}
+  L_{32}
+  &= \frac{A_{32} - L_{31} L_{21}}{L_{22}}
+  = \frac{\val{ExOneA32} - \val{ExOneL31}\cdot\val{ExOneL21}}{\val{ExOneL22}}
+  = \frac{\val{ExOneStepL32num}}{\val{ExOneL22}}
+  = \val{ExOneL32},\\[4pt]
+  L_{42}
+  &= \frac{A_{42} - L_{41} L_{21}}{L_{22}}
+  = \frac{\val{ExOneA42} - \val{ExOneL41}\cdot\val{ExOneL21}}{\val{ExOneL22}}
+  = \frac{\val{ExOneStepL42num}}{\val{ExOneL22}}
+  = \val{ExOneL42}.
+\end{align*}
+
+\subsection{Column 3}
+
+The diagonal argument is
+\begin{align*}
+  A_{33} - L_{31}^2 - L_{32}^2
+  &= \val{ExOneA33} - \val{ExOneL31}^2 - \val{ExOneL32}^2
+  = \val{ExOneA33} - 1 - 1
+  = \val{ExOneStepL33arg},
+\end{align*}
+so
+\[
+  L_{33}
+  \;=\;
+  \sqrt{\val{ExOneStepL33arg}}
+  \;=\;
+  \val{ExOneL33}.
+\]
+The last subdiagonal entry is
+\begin{align*}
+  L_{43}
+  &= \frac{A_{43} - L_{41} L_{31} - L_{42} L_{32}}{L_{33}}
+  = \frac{\val{ExOneA43} - \val{ExOneL41}\cdot\val{ExOneL31} - \val{ExOneL42}\cdot\val{ExOneL32}}{\val{ExOneL33}}
+  = \frac{\val{ExOneStepL43num}}{\val{ExOneL33}}
+  = \val{ExOneL43}.
+\end{align*}
+
+\subsection{Column 4}
+
+The last diagonal argument is
+\begin{align*}
+  A_{44} - L_{41}^2 - L_{42}^2 - L_{43}^2
+  &= \val{ExOneA44} - \val{ExOneL41}^2 - \val{ExOneL42}^2 - \val{ExOneL43}^2
+  = \val{ExOneA44} - 1 - 1 - 1
+  = \val{ExOneStepL44arg},
+\end{align*}
+so
+\[
+  L_{44}
+  \;=\;
+  \sqrt{\val{ExOneStepL44arg}}
+  \;=\;
+  \val{ExOneL44}.
+\]
+The completed factor is
+\[
+  L
+  \;=\;
+  \input{generated/ex1_L.tex}.
+\]
+
+\subsection{Reconstruction check \texorpdfstring{\(LL^T=A\)}{L L transpose = A}}
+
+The independent products are
+\begin{align*}
+  (LL^T)_{11} &= \val{ExOneL11}^2 = \val{ExOneRecon11},\\
+  (LL^T)_{21} &= \val{ExOneL21}\cdot\val{ExOneL11} = \val{ExOneRecon21},\\
+  (LL^T)_{22} &= \val{ExOneL21}^2 + \val{ExOneL22}^2 = \val{ExOneRecon22},\\
+  (LL^T)_{31} &= \val{ExOneL31}\cdot\val{ExOneL11} = \val{ExOneRecon31},\\
+  (LL^T)_{32} &= \val{ExOneL31}\cdot\val{ExOneL21} + \val{ExOneL32}\cdot\val{ExOneL22} = \val{ExOneRecon32},\\
+  (LL^T)_{33} &= \val{ExOneL31}^2 + \val{ExOneL32}^2 + \val{ExOneL33}^2 = \val{ExOneRecon33},\\
+  (LL^T)_{41} &= \val{ExOneL41}\cdot\val{ExOneL11} = \val{ExOneRecon41},\\
+  (LL^T)_{42} &= \val{ExOneL41}\cdot\val{ExOneL21} + \val{ExOneL42}\cdot\val{ExOneL22} = \val{ExOneRecon42},\\
+  (LL^T)_{43} &= \val{ExOneL41}\cdot\val{ExOneL31} + \val{ExOneL42}\cdot\val{ExOneL32} + \val{ExOneL43}\cdot\val{ExOneL33} = \val{ExOneRecon43},\\
+  (LL^T)_{44} &= \val{ExOneL41}^2 + \val{ExOneL42}^2 + \val{ExOneL43}^2 + \val{ExOneL44}^2 = \val{ExOneRecon44}.
+\end{align*}
+Every entry matches \(A\). The determinant is \(\det A=(\prod_i L_{ii})^2=\val{ExOneDet}\), and \(\log\det A=\val{ExOneLogdet}\).
+
+\subsection{Forward substitution \texorpdfstring{\(Ly=b\)}{Ly = b}, every step}
+
+\begin{align*}
+  y_1
+  &= b_1/L_{11}
+  = \val{ExOneB1}/\val{ExOneL11}
+  = \val{ExOneY1},\\[4pt]
+  y_2
+  &= \bigl(b_2 - L_{21} y_1\bigr)/L_{22}
+  = \bigl(\val{ExOneB2} - \val{ExOneL21}\cdot\val{ExOneY1}\bigr)/\val{ExOneL22}
+  = \val{ExOneFwdY2num}/\val{ExOneL22}
+  = \val{ExOneY2},\\[4pt]
+  y_3
+  &= \bigl(b_3 - L_{31} y_1 - L_{32} y_2\bigr)/L_{33}
+  = \bigl(\val{ExOneB3} - \val{ExOneL31}\cdot\val{ExOneY1} - \val{ExOneL32}\cdot\val{ExOneY2}\bigr)/\val{ExOneL33}
+  = \val{ExOneFwdY3num}/\val{ExOneL33}
+  = \val{ExOneY3},\\[4pt]
+  y_4
+  &= \bigl(b_4 - L_{41} y_1 - L_{42} y_2 - L_{43} y_3\bigr)/L_{44}\\
+  &= \bigl(\val{ExOneB4} - \val{ExOneL41}\cdot\val{ExOneY1} - \val{ExOneL42}\cdot\val{ExOneY2} - \val{ExOneL43}\cdot\val{ExOneY3}\bigr)/\val{ExOneL44}
+  = \val{ExOneFwdY4num}/\val{ExOneL44}
+  = \val{ExOneY4}.
+\end{align*}
+Thus \(y=(\val{ExOneY1},\val{ExOneY2},\val{ExOneY3},\val{ExOneY4})^T\).
+
+\subsection{Backward substitution \texorpdfstring{\(L^T x=y\)}{L transpose x = y}, every step}
+
+The upper-triangular factor is
+\[
+  L^T
+  \;=\;
+  \input{generated/ex1_LT.tex}.
+\]
+The four steps are
+\begin{align*}
+  x_4
+  &= y_4/L_{44}
+  = \val{ExOneY4}/\val{ExOneL44}
+  = \val{ExOneX4},\\[4pt]
+  x_3
+  &= \bigl(y_3 - L_{43} x_4\bigr)/L_{33}
+  = \bigl(\val{ExOneY3} - \val{ExOneL43}\cdot\val{ExOneX4}\bigr)/\val{ExOneL33}
+  = \val{ExOneBwdX3num}/\val{ExOneL33}
+  = \val{ExOneX3},\\[4pt]
+  x_2
+  &= \bigl(y_2 - L_{32} x_3 - L_{42} x_4\bigr)/L_{22}
+  = \bigl(\val{ExOneY2} - \val{ExOneL32}\cdot\val{ExOneX3} - \val{ExOneL42}\cdot\val{ExOneX4}\bigr)/\val{ExOneL22}
+  = \val{ExOneBwdX2num}/\val{ExOneL22}
+  = \val{ExOneX2},\\[4pt]
+  x_1
+  &= \bigl(y_1 - L_{21} x_2 - L_{31} x_3 - L_{41} x_4\bigr)/L_{11}\\
+  &= \bigl(\val{ExOneY1} - \val{ExOneL21}\cdot\val{ExOneX2} - \val{ExOneL31}\cdot\val{ExOneX3} - \val{ExOneL41}\cdot\val{ExOneX4}\bigr)/\val{ExOneL11}
+  = \val{ExOneBwdX1num}/\val{ExOneL11}
+  = \val{ExOneX1}.
+\end{align*}
+Thus \(x=(\val{ExOneX1},\val{ExOneX2},\val{ExOneX3},\val{ExOneX4})^T\).
+
+\subsection{Verification \texorpdfstring{\(Ax=b\)}{Ax = b}}
+
+Multiplying the original matrix by the computed solution recovers the right-hand side exactly:
+\[
+  Ax
+  \;=\;
+  \begin{bmatrix}
+    \val{ExOneAx1} \\ \val{ExOneAx2} \\ \val{ExOneAx3} \\ \val{ExOneAx4}
+  \end{bmatrix}
+  \;=\;
+  b.
+\]
+The residual reported by the generating script is \(\val{ExOneResid}\).
+
+\section{Banded Cholesky}\label{sec:banded}
+
+\subsection{Half-bandwidth}
+
+A symmetric matrix \(A\) has \emph{half-bandwidth} \(p\) when
+\begin{equation}\label{eq:bandwidth}
+  A_{ij} \;=\; 0 \qquad\text{whenever } |i-j|>p.
+\end{equation}
+The full bandwidth is \(2p+1\). A tridiagonal matrix has \(p=1\). A pentadiagonal matrix has \(p=2\): the main diagonal and two neighbouring diagonals on each side may be nonzero. The Whittaker matrix \(W+\lambda D_2^T D_2\) of the anomaly-detection notes is pentadiagonal.
+
+\subsection{Zero fill-in outside the band}
+
+\begin{proposition}\label{prop:bandfill}
+If \(A\) is SPD with half-bandwidth \(p\), and \(A=LL^T\) is its Cholesky factorisation, then \(L_{ij}=0\) whenever \(i-j>p\).
+\end{proposition}
+
+\begin{proof}
+Proceed by induction on the column index \(j\). For \(j=1\), the formula \(L_{i1}=A_{i1}/L_{11}\) and the bandwidth hypothesis give \(L_{i1}=0\) for every \(i>1+p\).
+
+Assume columns \(1,\dots,j-1\) of \(L\) vanish below the band, i.e.\ \(L_{rk}=0\) whenever \(r-k>p\) and \(k<j\). Fix \(i>j+p\). The subdiagonal formula is
+\[
+  L_{ij}
+  \;=\;
+  \frac{1}{L_{jj}}\Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} L_{jk}\Biggr).
+\]
+The entry \(A_{ij}\) is zero because \(i-j>p\). For each \(k\le j-1\), one has \(i-k = (i-j)+(j-k) > p\), so the inductive hypothesis gives \(L_{ik}=0\). Every term in the sum therefore vanishes, and \(L_{ij}=0\).
+\end{proof}
+
+The same argument shows that the diagonal formula for \(L_{jj}\) only needs the previous \(p\) entries of row \(j\):
+\begin{equation}\label{eq:banddiag}
+  L_{jj}
+  \;=\;
+  \sqrt{A_{jj} - \sum_{k=\max(1,j-p)}^{j-1} L_{jk}^2}.
+\end{equation}
+Banded Cholesky therefore never writes, and never reads, an entry outside the band. There is \emph{zero fill-in}.
+
+\subsection{Exact flop count \texorpdfstring{\(O(np^2)\)}{O(n p squared)}}
+
+In column \(j\), the diagonal formula now costs \(O(p)\) flops, and each of the at most \(p\) subdiagonal entries costs \(O(p)\) flops. Column \(j\) therefore costs \(O(p^2)\) flops, and the whole factorisation costs
+\begin{equation}\label{eq:bandflops}
+  O(n p^2)
+\end{equation}
+flops. The subsequent banded triangular solves cost \(O(np)\) flops; the exact count is derived in \cref{sec:bandsolve}. For a pentadiagonal matrix, \(p=2\), each column costs a handful of arithmetic operations: typically one square root, a few multiplications for the diagonal, and two short inner products for the two subdiagonal entries. The practical count is about \(6\)--\(10\) flops per column, independent of \(n\). A dense Cholesky factorisation of the same matrix would still cost \(\tfrac13 n^3\).
+
+\subsection{A small pentadiagonal worked example}
+
+\begin{example}[integer pentadiagonal factor]
+The \(6\times 6\) matrix
+\[
+  A
+  \;=\;
+  \input{generated/ex2_A.tex}
+\]
+is SPD and pentadiagonal. Its Cholesky factor, computed by the banded formulae, is
+\[
+  L
+  \;=\;
+  \input{generated/ex2_L.tex}.
+\]
+Every entry of \(L\) below the second subdiagonal is zero. The first three columns, written out, are
+\begin{align*}
+  L_{11} &= \sqrt{A_{11}} = \sqrt{\val{ExTwoA11}} = \val{ExTwoL11},\\
+  L_{21} &= A_{21}/L_{11} = \val{ExTwoA21}/\val{ExTwoL11} = \val{ExTwoL21},\\
+  L_{31} &= A_{31}/L_{11} = \val{ExTwoA31}/\val{ExTwoL11} = \val{ExTwoL31},\\
+  L_{22} &= \sqrt{A_{22}-L_{21}^2} = \sqrt{\val{ExTwoA22}-\val{ExTwoL21}^2} = \sqrt{\val{ExTwoL22arg}} = \val{ExTwoL22},\\
+  L_{32} &= (A_{32}-L_{31}L_{21})/L_{22} = \val{ExTwoL32num}/\val{ExTwoL22} = \val{ExTwoL32},\\
+  L_{33} &= \sqrt{A_{33}-L_{31}^2-L_{32}^2} = \sqrt{\val{ExTwoL33arg}} = \val{ExTwoL33}.
+\end{align*}
+The remaining columns follow the same truncated recurrences. A dense factorisation of this \(A\) would cost \(\val{ExTwoDenseFlops}\) flops; the banded factorisation costs a constant times \(n\). The matching banded solve is written out in \cref{sec:bandsolve-ex}.
+\end{example}
+
+\subsection{Banded forward substitution}\label{sec:bandsolve}
+
+Once the banded factor \(L\) is known, the system \(Ax=b\) is still two triangular solves. The difference is that most of the entries of \(L\) are zero, so most of the terms in the dense formulae never have to be read.
+
+The dense forward formula of \cref{sec:forward} is
+\[
+  y_i
+  \;=\;
+  \frac{1}{L_{ii}}\Biggl(b_i - \sum_{k=1}^{i-1} L_{ik} y_k\Biggr).
+\]
+Proposition~\ref{prop:bandfill} says \(L_{ik}=0\) whenever \(i-k>p\), i.e.\ whenever \(k<i-p\). Every term with \(k<\max(1,i-p)\) therefore vanishes, and the sum truncates to
+\begin{equation}\label{eq:bandfwd}
+  y_i
+  \;=\;
+  \frac{1}{L_{ii}}\Biggl(
+    b_i - \sum_{k=\max(1,\,i-p)}^{i-1} L_{ik} y_k
+  \Biggr),
+  \qquad i=1,\dots,n.
+\end{equation}
+The lower limit \(\max(1,i-p)\) is doing two jobs. Near the top of the matrix, \(i-p\) may be less than \(1\), and the sum simply starts at the first unknown. Once \(i>p+1\), the sum starts at \(i-p\), so row \(i\) looks at most \(p\) already-computed neighbours \(y_{i-p},\dots,y_{i-1}\). Those are exactly the \(p\) entries of row \(i\) of \(L\) that can be nonzero to the left of the diagonal.
+
+\begin{keyresult}[banded forward substitution]
+If \(L\) is lower triangular with half-bandwidth \(p\) and nonzero diagonal, the unique solution of \(Ly=b\) is given by \eqref{eq:bandfwd}. Each step reads at most \(p\) previous unknowns.
+\end{keyresult}
+
+\subsection{Banded backward substitution}
+
+The dense backward formula for \(L^T x=y\) is
+\[
+  x_i
+  \;=\;
+  \frac{1}{L_{ii}}\Biggl(y_i - \sum_{k=i+1}^{n} L_{ki} x_k\Biggr).
+\]
+The entry \(L_{ki}\) of the lower factor is zero whenever \(k-i>p\), i.e.\ whenever \(k>i+p\). Every term with \(k>\min(n,i+p)\) therefore vanishes, and the sum truncates to
+\begin{equation}\label{eq:bandbwd}
+  x_i
+  \;=\;
+  \frac{1}{L_{ii}}\Biggl(
+    y_i - \sum_{k=i+1}^{\min(n,\,i+p)} L_{ki} x_k
+  \Biggr),
+  \qquad i=n,\dots,1.
+\end{equation}
+The upper limit \(\min(n,i+p)\) again does two jobs. Near the bottom of the matrix there are fewer than \(p\) unknowns left below index \(i\). Once \(i+p\le n\), the sum stops at \(i+p\), so row \(i\) of \(L^T\) looks at most \(p\) already-computed neighbours \(x_{i+1},\dots,x_{i+p}\). Those are exactly the \(p\) entries of column \(i\) of \(L\) that can be nonzero below the diagonal.
+
+\begin{keyresult}[banded backward substitution]
+If \(L\) is lower triangular with half-bandwidth \(p\) and nonzero diagonal, the unique solution of \(L^T x=y\) is given by \eqref{eq:bandbwd}. Each step reads at most \(p\) later unknowns.
+\end{keyresult}
+
+\subsection{\texorpdfstring{Exact flop count of the banded solve}{Exact flop count of the banded solve}}
+
+Count every multiplication, subtraction and division as one flop. In the forward sweep, row \(i\) has \(m_i=\min(p,i-1)\) possibly nonzero neighbours, so it costs \(m_i\) multiplications, \(m_i\) subtractions and one division: \(2m_i+1\) flops. The same count holds for the backward sweep. The exact cost of one sweep is therefore
+\begin{equation}\label{eq:bandsolveflops}
+  \sum_{i=1}^{n}\bigl(2\min(p,i-1)+1\bigr).
+\end{equation}
+When \(n\ge p\), the first \(p\) rows contribute \(\sum_{k=0}^{p-1}(2k+1)=p^2\) flops, and each of the remaining \(n-p\) rows contributes \(2p+1\) flops, so
+\begin{align}
+  \sum_{i=1}^{n}\bigl(2\min(p,i-1)+1\bigr)
+  &= p^2 + (n-p)(2p+1)
+  = 2np + n - p(p+1).
+  \label{eq:bandsolveflopsexact}
+\end{align}
+The leading term is \(2np\). One forward sweep and one backward sweep therefore cost
+\[
+  2\bigl(2np + n - p(p+1)\bigr)
+\]
+flops, with leading term \(4np\). For the pentadiagonal example below, \(n=\val{ExTwoN}\) and \(p=\val{ExTwoBandP}\), one sweep costs exactly \(\val{ExTwoBandSolveFlops}\) flops and the two sweeps cost \(\val{ExTwoBandSolveFlopsTotal}\). The leading estimates \(2np=\val{ExTwoTwoNp}\) and \(4np=\val{ExTwoFourNp}\) already match those exact counts on this small matrix. A dense pair of triangular solves costs \(2n^2\) flops: already \(\val{FlopFwdHundred}\) flops for one dense sweep at \(n=100\), against a banded sweep whose leading term is \(2\cdot 100\cdot p\).
+
+\subsection{Worked banded solve on the \texorpdfstring{\(6\times 6\)}{6x6} example}\label{sec:bandsolve-ex}
+
+\begin{example}[banded forward and backward substitution]
+Return to the pentadiagonal matrix and its factor of the previous example, with half-bandwidth \(p=\val{ExTwoBandP}\). Take the right-hand side
+\[
+  b
+  \;=\;
+  \input{generated/ex2_b.tex}.
+\]
+The vectors \(y\) and \(x\) produced below are integers, so every intermediate value is an integer. Each sum is truncated to at most \(p=2\) neighbours.
+\end{example}
+
+\subsubsection{Banded forward substitution, every step}
+
+The truncated system \(Ly=b\) is solved from the top. For \(i\le 3\) the lower limit \(\max(1,i-2)\) is still \(1\); from \(i=4\) onward the sum starts at \(i-2\).
+
+\paragraph{Row 1.} The sum is empty:
+\[
+  y_1
+  \;=\;
+  \frac{b_1}{L_{11}}
+  \;=\;
+  \frac{\val{ExTwoB1}}{\val{ExTwoL11}}
+  \;=\;
+  \val{ExTwoY1}.
+\]
+
+\paragraph{Row 2.} Only \(k=1\) appears:
+\begin{align*}
+  y_2
+  &= \frac{b_2 - L_{21} y_1}{L_{22}}
+  = \frac{\val{ExTwoB2} - \val{ExTwoL21}\cdot\val{ExTwoY1}}{\val{ExTwoL22}}
+  = \frac{\val{ExTwoFwdNum2}}{\val{ExTwoL22}}
+  = \val{ExTwoY2}.
+\end{align*}
+
+\paragraph{Row 3.} The two neighbours \(k=1,2\) both lie inside the band:
+\begin{align*}
+  y_3
+  &= \frac{b_3 - L_{31} y_1 - L_{32} y_2}{L_{33}}
+  = \frac{\val{ExTwoB3} - \val{ExTwoL31}\cdot\val{ExTwoY1} - \val{ExTwoL32}\cdot\val{ExTwoY2}}{\val{ExTwoL33}}
+  = \frac{\val{ExTwoFwdNum3}}{\val{ExTwoL33}}
+  = \val{ExTwoY3}.
+\end{align*}
+
+\paragraph{Row 4.} Now \(\max(1,4-2)=2\), so \(y_1\) is not read. The entry \(L_{41}=0\) anyway:
+\begin{align*}
+  y_4
+  &= \frac{b_4 - L_{42} y_2 - L_{43} y_3}{L_{44}}
+  = \frac{\val{ExTwoB4} - \val{ExTwoL42}\cdot\val{ExTwoY2} - \val{ExTwoL43}\cdot\val{ExTwoY3}}{\val{ExTwoL44}}
+  = \frac{\val{ExTwoFwdNum4}}{\val{ExTwoL44}}
+  = \val{ExTwoY4}.
+\end{align*}
+
+\paragraph{Row 5.} The sum starts at \(k=\max(1,5-2)=3\):
+\begin{align*}
+  y_5
+  &= \frac{b_5 - L_{53} y_3 - L_{54} y_4}{L_{55}}
+  = \frac{\val{ExTwoB5} - \val{ExTwoL53}\cdot\val{ExTwoY3} - \val{ExTwoL54}\cdot\val{ExTwoY4}}{\val{ExTwoL55}}
+  = \frac{\val{ExTwoFwdNum5}}{\val{ExTwoL55}}
+  = \val{ExTwoY5}.
+\end{align*}
+
+\paragraph{Row 6.} The sum starts at \(k=\max(1,6-2)=4\):
+\begin{align*}
+  y_6
+  &= \frac{b_6 - L_{64} y_4 - L_{65} y_5}{L_{66}}
+  = \frac{\val{ExTwoB6} - \val{ExTwoL64}\cdot\val{ExTwoY4} - \val{ExTwoL65}\cdot\val{ExTwoY5}}{\val{ExTwoL66}}
+  = \frac{\val{ExTwoFwdNum6}}{\val{ExTwoL66}}
+  = \val{ExTwoY6}.
+\end{align*}
+Thus \(y=(\val{ExTwoY1},\val{ExTwoY2},\val{ExTwoY3},\val{ExTwoY4},\val{ExTwoY5},\val{ExTwoY6})^T\).
+
+\subsubsection{Banded backward substitution, every step}
+
+The truncated system \(L^T x=y\) is solved from the bottom. For \(i\ge 4\) the upper limit \(\min(6,i+2)\) is still \(6\); for smaller \(i\) the sum stops at \(i+2\).
+
+\paragraph{Row 6.} The sum is empty:
+\[
+  x_6
+  \;=\;
+  \frac{y_6}{L_{66}}
+  \;=\;
+  \frac{\val{ExTwoY6}}{\val{ExTwoL66}}
+  \;=\;
+  \val{ExTwoX6}.
+\]
+
+\paragraph{Row 5.} Only \(k=6\) appears:
+\begin{align*}
+  x_5
+  &= \frac{y_5 - L_{65} x_6}{L_{55}}
+  = \frac{\val{ExTwoY5} - \val{ExTwoL65}\cdot\val{ExTwoX6}}{\val{ExTwoL55}}
+  = \frac{\val{ExTwoBwdNum5}}{\val{ExTwoL55}}
+  = \val{ExTwoX5}.
+\end{align*}
+
+\paragraph{Row 4.} The two neighbours \(k=5,6\) both lie inside the band:
+\begin{align*}
+  x_4
+  &= \frac{y_4 - L_{54} x_5 - L_{64} x_6}{L_{44}}
+  = \frac{\val{ExTwoY4} - \val{ExTwoL54}\cdot\val{ExTwoX5} - \val{ExTwoL64}\cdot\val{ExTwoX6}}{\val{ExTwoL44}}
+  = \frac{\val{ExTwoBwdNum4}}{\val{ExTwoL44}}
+  = \val{ExTwoX4}.
+\end{align*}
+
+\paragraph{Row 3.} Now \(\min(6,3+2)=5\), so \(x_6\) is not read. The entry \(L_{63}=0\) anyway:
+\begin{align*}
+  x_3
+  &= \frac{y_3 - L_{43} x_4 - L_{53} x_5}{L_{33}}
+  = \frac{\val{ExTwoY3} - \val{ExTwoL43}\cdot\val{ExTwoX4} - \val{ExTwoL53}\cdot\val{ExTwoX5}}{\val{ExTwoL33}}
+  = \frac{\val{ExTwoBwdNum3}}{\val{ExTwoL33}}
+  = \val{ExTwoX3}.
+\end{align*}
+
+\paragraph{Row 2.} The sum stops at \(k=\min(6,2+2)=4\):
+\begin{align*}
+  x_2
+  &= \frac{y_2 - L_{32} x_3 - L_{42} x_4}{L_{22}}
+  = \frac{\val{ExTwoY2} - \val{ExTwoL32}\cdot\val{ExTwoX3} - \val{ExTwoL42}\cdot\val{ExTwoX4}}{\val{ExTwoL22}}
+  = \frac{\val{ExTwoBwdNum2}}{\val{ExTwoL22}}
+  = \val{ExTwoX2}.
+\end{align*}
+
+\paragraph{Row 1.} The sum stops at \(k=\min(6,1+2)=3\):
+\begin{align*}
+  x_1
+  &= \frac{y_1 - L_{21} x_2 - L_{31} x_3}{L_{11}}
+  = \frac{\val{ExTwoY1} - \val{ExTwoL21}\cdot\val{ExTwoX2} - \val{ExTwoL31}\cdot\val{ExTwoX3}}{\val{ExTwoL11}}
+  = \frac{\val{ExTwoBwdNum1}}{\val{ExTwoL11}}
+  = \val{ExTwoX1}.
+\end{align*}
+Thus \(x=(\val{ExTwoX1},\val{ExTwoX2},\val{ExTwoX3},\val{ExTwoX4},\val{ExTwoX5},\val{ExTwoX6})^T\).
+
+\subsubsection{Verification \texorpdfstring{\(Ax=b\)}{Ax = b}}
+
+Multiplying the original pentadiagonal matrix by the computed solution recovers the right-hand side exactly:
+\[
+  Ax
+  \;=\;
+  \begin{bmatrix}
+    \val{ExTwoAx1} \\ \val{ExTwoAx2} \\ \val{ExTwoAx3} \\
+    \val{ExTwoAx4} \\ \val{ExTwoAx5} \\ \val{ExTwoAx6}
+  \end{bmatrix}
+  \;=\;
+  b.
+\]
+The residual reported by the generating script is \(\val{ExTwoSolveResid}\). The same two truncated sweeps, written for a general \(n\) and \(p\), are the banded solve used by the Whittaker smoother of the anomaly-detection notes.
+
+\subsection{\texorpdfstring{Compact banded storage in memory (\(O(np)\))}{Compact banded storage in memory (O(np))}}
+
+A dense \(n\times n\) array wastes almost all of its entries on structural zeros once \(p\ll n\). LAPACK and SciPy therefore store only the band. For a lower-triangular factor of half-bandwidth \(p\), the packed array \(L^{\mathrm{band}}\) has shape \((p+1)\times n\), and the indexing map is
+\begin{equation}\label{eq:bandpack}
+  L_{ij}
+  \;\longmapsto\;
+  L^{\mathrm{band}}_{i-j,\, j}
+  \qquad\bigl(0\le i-j\le p\bigr)
+\end{equation}
+in 0-based array indexing. Equivalently, in the 1-based indexing of the notes and of LAPACK,
+\[
+  L_{ij}
+  \;=\;
+  L^{\mathrm{band}}_{i-j+1,\, j}.
+\]
+Row \(1\) of the packed array holds the diagonal, row \(2\) holds the first subdiagonal, and row \(p+1\) holds the \(p\)-th subdiagonal. Unused slots at the ends of the shorter subdiagonals are filled with zeros. The storage is \((p+1)n = O(np)\) numbers, against \(n^2\) for a dense triangle.
+
+LAPACK implements the packed factorisation and solve as \texttt{dpbtrf} and \texttt{dpbtrs}. SciPy exposes the same layout through \texttt{scipy.linalg.cholesky\_banded} and \texttt{cho\_solve\_banded}, with \texttt{lower=True} selecting the map \eqref{eq:bandpack}. The self-test checks that the notes' banded solve agrees with \texttt{cho\_solve\_banded} and with a dense \texttt{numpy.linalg.solve} to better than \(10^{-13}\).
+
+For the \(6\times 6\) factor of the worked example, \(p=2\), the packed array is the \(3\times 6\) matrix
+\[
+  L^{\mathrm{band}}
+  \;=\;
+  \input{generated/ex2_Lband.tex}.
+\]
+A few entries of the map, written out:
+\begin{align*}
+  L_{11} &= L^{\mathrm{band}}_{1-1+1,\,1} = \val{ExTwoLband11},\\
+  L_{21} &= L^{\mathrm{band}}_{2-1+1,\,1} = \val{ExTwoLband21},\\
+  L_{31} &= L^{\mathrm{band}}_{3-1+1,\,1} = \val{ExTwoLband31},\\
+  L_{42} &= L^{\mathrm{band}}_{4-2+1,\,2} = \val{ExTwoLband32},\\
+  L_{65} &= L^{\mathrm{band}}_{6-5+1,\,5} = \val{ExTwoLband25},\\
+  L_{66} &= L^{\mathrm{band}}_{6-6+1,\,6} = \val{ExTwoLband16}.
+\end{align*}
+The trailing zeros in rows \(2\) and \(3\) are the unused slots: there is no \(L_{76}\) or \(L_{86}\). The original matrix \(A\) is packed by the same map, because \(A\) and \(L\) share the half-bandwidth \(p\).
+
+\subsection{\texorpdfstring{Connection to \(W+\lambda D_2^T D_2\)}{Connection to W + lambda D2 transpose D2}}
+
+For \(N=\val{ExTwoWhitN}\) and \(\lambda=\val{ExTwoWhitLam}\), the Whittaker matrix \(I+D_2^T D_2\) is
+\[
+  \input{generated/ex2_W6.tex}.
+\]
+Interior rows carry the pentadiagonal stencil coming from \([1,-4,6,-4,1]\), shifted by the identity: the generating script reports the interior triple \((\val{ExTwoWhitOffTwo},\val{ExTwoWhitOffOne},\val{ExTwoWhitDiag})\) on the second superdiagonal, first superdiagonal and diagonal. The banded Cholesky factor is
+\[
+  \input{generated/ex2_LW6.tex}.
+\]
+The largest entry more than two steps below the diagonal has absolute value \(\val{ExTwoWhitFill}\): the band is preserved. This is the \(O(N)\) solve used by the Huber IRLS chapter of the anomaly-detection notes.
+
+\subsection{Sparsity patterns: banded versus general sparse}
+
+\Cref{fig:sparsity} compares two SPD sparsity patterns of size \(n=\val{FigNspy}\). The pentadiagonal Whittaker matrix has \(\val{FigNnzAband}\) nonzeros, and its Cholesky factor has \(\val{FigNnzLband}\) nonzeros: the band is unchanged. The second matrix is a sparse arrow pattern with a few extra off-band entries; it has \(\val{FigNnzAarrow}\) nonzeros, but its Cholesky factor has \(\val{FigNnzLarrow}\) nonzeros. Fill-in has appeared. Banded matrices are the special sparse family in which fill-in is impossible; general sparse Cholesky has to fight fill-in by reordering, as sketched in \cref{sec:sparse}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/fig_banded_sparsity.pdf}
+\caption{Sparsity patterns of \(A\) and of its Cholesky factor \(L\). Top: a pentadiagonal matrix, whose factor stays inside the same band. Bottom: a general sparse matrix, whose factor fills in.}
+\label{fig:sparsity}
+\end{figure}
+
+\section{How modern solvers actually compute Cholesky}\label{sec:modern}
+
+\subsection{The memory wall}
+
+A floating-point multiply-add is cheap. Moving a floating-point number from DRAM into a CPU register is, relatively, expensive. The useful figure of merit is \emph{arithmetic intensity}: flops performed per byte loaded from memory.
+
+A textbook scalar Cholesky loop is built from dots and saxpy-like updates. Those are BLAS-1 and BLAS-2 operations. A dot product of length \(n\) performs \(2n\) flops and reads \(2n\) numbers, so the intensity is \(O(1)\) flop per word, independent of \(n\). The CPU spends most of its time waiting for RAM.
+
+A matrix-matrix multiply of two \(b\times b\) blocks performs \(2b^3\) flops and reads \(O(b^2)\) numbers, so the intensity is \(O(b)\) flops per word. Once \(b\) is large enough for the blocks to occupy cache but small enough to fit, the same arithmetic runs near the peak floating-point rate of the machine. That is a BLAS-3 operation.
+
+\begin{intuition}[reordering arithmetic so that most of it happens on cache-resident blocks]
+Blocked Cholesky does not reduce the \(\tfrac13 n^3\) flop count. It changes the order of the flops so that the overwhelming majority of them sit inside GEMM, SYRK and TRSM calls, which reuse each loaded number many times before writing it back.
+\end{intuition}
+
+\subsection{The block partition used by LAPACK \texttt{dpotrf}}
+
+Let \(b\) be a block size, typically a few tens to a few hundreds, chosen so that a \(b\times b\) block sits comfortably in cache. Partition the current trailing matrix as
+\begin{equation}\label{eq:blockpart}
+  A
+  \;=\;
+  \begin{bmatrix}
+    A_{11} & A_{21}^T \\
+    A_{21} & A_{22}
+  \end{bmatrix},
+\end{equation}
+where \(A_{11}\) is \(b\times b\). Write the unknown factor in the same partition:
+\begin{equation}\label{eq:blockL}
+  L
+  \;=\;
+  \begin{bmatrix}
+    L_{11} & 0 \\
+    L_{21} & L_{22}
+  \end{bmatrix}.
+\end{equation}
+The identity \(A=LL^T\) expands to three block equations:
+\begin{align}
+  A_{11} &= L_{11} L_{11}^T, \label{eq:blk11}\\
+  A_{21} &= L_{21} L_{11}^T, \label{eq:blk21}\\
+  A_{22} &= L_{21} L_{21}^T + L_{22} L_{22}^T. \label{eq:blk22}
+\end{align}
+
+\subsection{Step 1: unblocked Cholesky of the diagonal block (POTRF)}
+
+Equation \eqref{eq:blk11} is a small dense Cholesky factorisation. LAPACK calls this kernel \texttt{dpotrf} on a \(b\times b\) block, or an unblocked variant such as \texttt{dpotf2}. Because \(b\) is small, the scalar formulae of \cref{sec:entry} are appropriate: the whole block is already in cache, and BLAS-3 has nothing to offer.
+
+\subsection{Step 2: triangular solve for the tall panel (TRSM)}
+
+Equation \eqref{eq:blk21} rearranges to
+\begin{equation}\label{eq:trsm}
+  L_{21}
+  \;=\;
+  A_{21} L_{11}^{-T}.
+\end{equation}
+This is a triangular solve with many right-hand sides: each row of \(A_{21}\) is a right-hand side against \(L_{11}^T\). BLAS-3 implements it as \texttt{dtrsm}. The operation is still \(O\bigl((n-b)b^2\bigr)\) flops, but it is organised as a blocked triangular solve rather than as a sequence of independent BLAS-2 updates.
+
+\subsection{Step 3: symmetric rank-\texorpdfstring{\(b\)}{b} update of the trailing matrix (SYRK)}
+
+Equation \eqref{eq:blk22} rearranges to
+\begin{equation}\label{eq:syrk}
+  A_{22}
+  \;\leftarrow\;
+  A_{22} - L_{21} L_{21}^T.
+\end{equation}
+The update is a symmetric rank-\(b\) update, implemented by BLAS-3 \texttt{dsyrk}. Only one triangle of \(A_{22}\) needs to be updated. After this step the trailing matrix is the Schur complement of \(A_{11}\) in \(A\), and the algorithm repeats on that trailing matrix.
+
+\begin{keyresult}[blocked right-looking Cholesky]
+One panel of blocked Cholesky is: POTRF on \(A_{11}\), TRSM on the panel \(A_{21}\), SYRK on the trailing block \(A_{22}\). Repeating until the trailing matrix is empty produces the same \(L\) as the scalar formulae.
+\end{keyresult}
+
+\subsection{The flop count is unchanged}
+
+The three steps perform exactly the arithmetic of the scalar algorithm, grouped differently. Summing over panels of width \(b\) still gives \(\tfrac13 n^3\) flops in the leading term. What changes is the fraction of those flops that execute inside BLAS-3. For large \(n\) and a well-chosen \(b\), more than \(95\%\) of the flops sit in SYRK and TRSM. The remaining unblocked work on the small diagonal blocks is negligible.
+
+\subsection{In-place organisation}
+
+LAPACK \texttt{dpotrf} overwrites the lower (or upper) triangle of \(A\) with \(L\). After the POTRF of \(A_{11}\), that block holds \(L_{11}\). After the TRSM, the panel below holds \(L_{21}\). After the SYRK, the trailing block holds the Schur complement, ready for the next panel. \Cref{fig:blocked} shows four successive panels of a matrix of size \(\val{FigBlockN}\) with block size \(\val{FigBlockNb}\). Grey marks already-finished factors; orange is the current POTRF block; teal is the TRSM panel; yellow is the SYRK trailing matrix.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_blocked_dpotrf.pdf}
+\caption{Blocked right-looking Cholesky, the organisation used by LAPACK \texttt{dpotrf}. Each panel factorises a small diagonal block, solves for the tall panel below it, and updates the trailing Schur complement. The last panel is a single POTRF.}
+\label{fig:blocked}
+\end{figure}
+
+\subsection{What NumPy, SciPy, OpenBLAS, MKL and cuSOLVER actually call}
+
+A call to \texttt{numpy.linalg.cholesky} or \texttt{scipy.linalg.cholesky} is a call to the linked BLAS/LAPACK library, which on a CPU is typically OpenBLAS or MKL, and which runs \texttt{dpotrf} (or the complex analogue \texttt{zpotrf}). GPU libraries such as cuSOLVER implement the same blocked algorithm with GPU kernels in place of host BLAS-3. None of these libraries runs the textbook triple loop on a large dense matrix.
+
+\Cref{fig:runtime} reports wall-clock times from the accompanying scripts. On pentadiagonal Whittaker matrices of size up to \(n=\val{FigBandNmax}\), dense unblocked Cholesky took \(\val{FigBandDenseT}\) seconds and banded Cholesky took \(\val{FigBandBandT}\) seconds, a factor of \(\val{FigBandSpeedup}\). On dense matrices of size up to \(n=\val{FigLapNmax}\), the Python scalar loop took \(\val{FigLapUnbT}\) seconds, a Python blocked implementation took \(\val{FigLapBlkT}\) seconds, and LAPACK \texttt{dpotrf} took \(\val{FigLapLapT}\) seconds. The scalar-to-LAPACK ratio is about \(\val{FigLapSpeedup}\). The absolute times depend on the machine; the ranking does not.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_runtime.pdf}
+\caption{Left: dense versus banded Cholesky on pentadiagonal Whittaker matrices. Right: dense Cholesky by a Python scalar loop, a Python blocked loop, and LAPACK \texttt{dpotrf}. Banded structure changes the asymptotics. Blocking and a vendor BLAS change the constant, by moving arithmetic into cache-friendly BLAS-3 kernels.}
+\label{fig:runtime}
+\end{figure}
+
+\subsection{Sparse Cholesky, briefly}\label{sec:sparse}
+
+A general sparse SPD matrix does \emph{not} enjoy the zero-fill-in theorem of \cref{prop:bandfill}. Eliminating a variable can create a nonzero in \(L\) at a position where \(A\) itself was zero, exactly as in the arrow example of \cref{fig:sparsity}. The number of those fill-in entries depends strongly on the ordering of the unknowns.
+
+Modern sparse Cholesky solvers such as CHOLMOD therefore proceed in three stages.
+\begin{enumerate}
+  \item \textbf{Fill-reducing reordering.} Approximate minimum degree (AMD) and nested dissection permute the rows and columns of \(A\) so that the subsequent factorisation creates fewer nonzeros.
+  \item \textbf{Symbolic factorisation.} Before any floating-point arithmetic, the solver builds the elimination tree and the sparsity pattern of \(L\). This stage depends only on the nonzero pattern of the reordered \(A\).
+  \item \textbf{Numerical factorisation.} Supernodal and multifrontal methods group columns with identical sparsity into dense blocks, then run BLAS-3 POTRF / TRSM / SYRK kernels on those blocks. The arithmetic is the same Cholesky algebra; the data structure is sparse.
+\end{enumerate}
+A banded solver is the special case in which the fill-reducing ordering is unnecessary and the symbolic pattern is known in advance: \(L\) occupies the same band as \(A\).
+
+\section{Pseudocode and numerical-stability notes}\label{sec:pseudo}
+
+\subsection{Unblocked Cholesky and the triangular solve}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: unblocked Cholesky--Crout, then a triangular solve}]
+\small
+\textbf{Input:} SPD matrix \(A\in\R^{n\times n}\), right-hand side \(b\in\R^n\).\\
+\textbf{Output:} lower-triangular \(L\) with \(A=LL^T\), and the solution \(x\) of \(Ax=b\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item For \(j=1,\dots,n\):
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(s \leftarrow A_{jj} - \sum_{k=1}^{j-1} L_{jk}^2\);
+      \item if \(s\le 0\), stop: \(A\) is not SPD;
+      \item \(L_{jj} \leftarrow \sqrt{s}\);
+      \item for \(i=j+1,\dots,n\):
+        \(L_{ij} \leftarrow \bigl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} L_{jk}\bigr)/L_{jj}\).
+    \end{itemize}
+  \item Forward substitution: for \(i=1,\dots,n\),
+    \(y_i \leftarrow \bigl(b_i - \sum_{j=1}^{i-1} L_{ij} y_j\bigr)/L_{ii}\).
+  \item Backward substitution: for \(i=n,\dots,1\),
+    \(x_i \leftarrow \bigl(y_i - \sum_{j=i+1}^{n} L_{ji} x_j\bigr)/L_{ii}\).
+\end{enumerate}
+\end{tcolorbox}
+
+\subsection{Banded Cholesky}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: banded Cholesky of half-bandwidth \(p\), then the banded solve}]
+\small
+\textbf{Input:} SPD matrix \(A\) with half-bandwidth \(p\), right-hand side \(b\in\R^n\).\\
+\textbf{Output:} banded lower-triangular \(L\) with \(A=LL^T\), and the solution \(x\) of \(Ax=b\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item Banded factorisation. For \(j=1,\dots,n\):
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(s \leftarrow A_{jj} - \sum_{k=\max(1,j-p)}^{j-1} L_{jk}^2\);
+      \item if \(s\le 0\), stop: \(A\) is not SPD;
+      \item \(L_{jj} \leftarrow \sqrt{s}\);
+      \item for \(i=j+1,\dots,\min(n,j+p)\):
+        \(L_{ij} \leftarrow \bigl(A_{ij} - \sum_{k=\max(1,i-p)}^{j-1} L_{ik} L_{jk}\bigr)/L_{jj}\).
+    \end{itemize}
+    Entries \(L_{ij}\) with \(i-j>p\) are never written and remain zero.
+  \item Banded forward substitution. For \(i=1,\dots,n\),
+    \[
+      y_i \leftarrow \frac{1}{L_{ii}}\Biggl(
+        b_i - \sum_{k=\max(1,\,i-p)}^{i-1} L_{ik} y_k
+      \Biggr).
+    \]
+  \item Banded backward substitution. For \(i=n,\dots,1\),
+    \[
+      x_i \leftarrow \frac{1}{L_{ii}}\Biggl(
+        y_i - \sum_{k=i+1}^{\min(n,\,i+p)} L_{ki} x_k
+      \Biggr).
+    \]
+\end{enumerate}
+\end{tcolorbox}
+
+The two triangular sweeps are the truncated formulae \eqref{eq:bandfwd} and \eqref{eq:bandbwd}. In packed storage the same loops read \(L^{\mathrm{band}}_{i-k+1,\,k}\) in place of \(L_{ik}\), and never allocate an \(n\times n\) array.
+
+\subsection{Blocked right-looking Cholesky}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: blocked right-looking Cholesky (\texttt{dpotrf} style)}]
+\small
+\textbf{Input:} SPD matrix \(A\in\R^{n\times n}\), block size \(b\).\\
+\textbf{Output:} lower-triangular \(L\) with \(A=LL^T\), overwriting the lower triangle of \(A\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item For \(k=1,b+1,2b+1,\dots\):
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item let \(A_{11}\) be the current \(b\times b\) diagonal block (smaller on the last panel);
+      \item POTRF: overwrite \(A_{11}\) with its unblocked Cholesky factor \(L_{11}\);
+      \item if a trailing matrix remains:
+        \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+          \item TRSM: overwrite the panel \(A_{21}\) with \(L_{21} \leftarrow A_{21} L_{11}^{-T}\);
+          \item SYRK: update the trailing triangle \(A_{22} \leftarrow A_{22} - L_{21} L_{21}^T\).
+        \end{itemize}
+    \end{itemize}
+  \item The overwritten lower triangle of \(A\) is \(L\).
+\end{enumerate}
+\end{tcolorbox}
+
+\subsection{Failure handling}
+
+If a diagonal argument \(s\) is not positive, the matrix is not SPD in floating-point arithmetic. The correct response is to stop and report the index of the failed pivot. Continuing with a complex square root, or replacing \(s\) by \(|s|\), produces a factor of a different matrix.
+
+A common practical repair, when the mathematical model says \(A\) ought to be SPD but rounding or a missing nugget has made it indefinite, is to add a small jitter:
+\begin{equation}\label{eq:jitter}
+  A \;\leftarrow\; A + \varepsilon I, \qquad \varepsilon>0.
+\end{equation}
+The eigenvalues all increase by \(\varepsilon\), so a large enough \(\varepsilon\) restores positive definiteness. The repair changes the problem: \(\varepsilon\) should be small compared with the scale of \(A\), and the caller should know that the factorisation is of \(A+\varepsilon I\), not of \(A\).
+
+\subsection{Library interfaces}
+
+In SciPy, the usual entry points are
+\begin{itemize}
+  \item \texttt{scipy.linalg.cholesky(A, lower=True)} for the factor \(L\);
+  \item \texttt{scipy.linalg.cho\_factor} / \texttt{cho\_solve} when the same matrix is solved against several right-hand sides;
+  \item \texttt{scipy.linalg.cholesky\_banded} / \texttt{cho\_solve\_banded} for banded storage.
+\end{itemize}
+NumPy's \texttt{numpy.linalg.cholesky} returns the lower-triangular factor and calls the same LAPACK routine. All of these fail with a linear-algebra error when a pivot is not positive.
+
+\subsection{A short stability statement}
+
+Higham's analysis shows that the computed Cholesky factor \(\hat L\) of an SPD matrix \(A\) satisfies
+\[
+  \hat L \hat L^T \;=\; A + E, \qquad \|E\|_2 \;\le\; c_n\, u\, \|A\|_2,
+\]
+where \(u\) is the unit roundoff and \(c_n\) grows only mildly with \(n\). The subsequent triangular solves are likewise backward stable. The computed \(x\) is therefore the exact solution of a nearby SPD system. If \(\kappa(A)\) is large, ``nearby'' in the matrix can still mean ``far'' in the solution: stability of the algorithm does not cancel ill-conditioning of the problem.
+
+\section{References}\label{sec:cholrefs}
+
+\begin{itemize}
+  \item G.\,H.~Golub and C.\,F.~Van Loan, \emph{Matrix Computations}, 4th edition, Johns Hopkins University Press, 2013. The standard reference for LU, Cholesky, banded factorisations, and the block algorithms that LAPACK implements.
+  \item L.\,N.~Trefethen and D.~Bau III, \emph{Numerical Linear Algebra}, SIAM, 1997. Lectures on triangular solves, Cholesky, stability, and the practical meaning of a flop count.
+  \item N.\,J.~Higham, \emph{Accuracy and Stability of Numerical Algorithms}, 2nd edition, SIAM, 2002. Backward-error analysis of Cholesky and of triangular solves, including the precise sense in which Cholesky is unconditionally stable.
+  \item E.~Anderson et al., \emph{LAPACK Users' Guide}, 3rd edition, SIAM, 1999. Documentation of \texttt{dpotrf}, \texttt{dpotrs}, the banded routines \texttt{dpbtrf} and \texttt{dpbtrs}, and the blocked organisation of the dense SPD factorisation.
+  \item Y.~Chen, T.\,A.~Davis, W.\,W.~Hager and S.~Rajamanickam, \enquote{Algorithm 887: CHOLMOD, supernodal sparse Cholesky factorization and update/downdate}, \emph{ACM Transactions on Mathematical Software} 35(3), 2008. Fill-reducing orderings, elimination trees, and supernodal BLAS-3 kernels for sparse SPD systems.
+\end{itemize}
+
+\subsection*{About the numbers}
+All numerical values, tables and data figures in this chapter and in the Preliminary Reading are generated by the Python scripts shipped with the source (\texttt{scripts/}); see \texttt{README.md}. Each script checks unblocked Cholesky against blocked Cholesky and against SciPy, checks banded Cholesky against a dense factorisation, checks the banded forward/backward solve against \texttt{scipy.linalg.cho\_solve\_banded} and \texttt{numpy.linalg.solve}, and writes the results into \texttt{generated/}, which the \LaTeX{} source includes.

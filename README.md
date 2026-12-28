@@ -11,3 +11,9 @@ The compiled PDF is not stored in git. Push the tag `polyphase-notes-v1` (any ta
 Annotated lecture notes on non-ML anomaly detection for 1D signals — currently Chapter 1, Huber IRLS robust Whittaker smoothing for background removal — are in [`anomaly-detection/`](anomaly-detection/).
 
 The compiled PDF is not stored in git. Push the tag `anomaly-detection-v1` (any tag matching `anomaly-detection-v*`) to build it and publish a GitHub release with `anomaly_detection.pdf` attached. The workflow is [`.github/workflows/release-anomaly-detection.yml`](.github/workflows/release-anomaly-detection.yml).
+
+## Matrix methods
+
+Annotated lecture notes on generic matrix methods — currently Preliminary Reading (triangular solves, SPD matrices, LU and LDL transpose) and Chapter 1, Cholesky factorisation — are in [`matrix-methods/`](matrix-methods/).
+
+The compiled PDF is not stored in git. Push the tag `matrix-methods-v1` (any tag matching `matrix-methods-v*`) to build it and publish a GitHub release with `matrix_methods.pdf` attached. The workflow is [`.github/workflows/release-matrix-methods.yml`](.github/workflows/release-matrix-methods.yml).

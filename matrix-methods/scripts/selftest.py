@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Numerical checks: unblocked / blocked / SciPy Cholesky, banded vs dense, worked examples."""
+import numpy as np
+from scipy.linalg import (
+    cholesky as scipy_cholesky, cholesky_banded as scipy_cholesky_banded,
+    cho_solve_banded,
+)
+from mm import (
+    random_spd, cholesky_unblocked, cholesky_blocked, cholesky_banded,
+    forward_sub, backward_sub, cholesky_solve, logdet_from_chol,
+    forward_sub_banded, backward_sub_banded, cholesky_banded_solve,
+    pack_lower_band, unpack_lower_band, whittaker_matrix,
+    flop_cholesky, flop_forward, flop_forward_banded,
+)
+
+rng = np.random.default_rng(0)
+ok = True
+TOL = 1e-13
+
+
+def check(name, cond, detail=''):
+    global ok
+    status = 'OK' if cond else 'FAIL'
+    if not cond:
+        ok = False
+    print(f'  [{status}] {name} {detail}')
+
+
+# ---- triangular solves on a hand-traceable 3x3
+L3 = np.array([[1.0, 0.0, 0.0],
+               [2.0, 1.0, 0.0],
+               [3.0, 2.0, 1.0]])
+b3 = np.array([6.0, 15.0, 25.0])
+y3 = forward_sub(L3, b3)
+x3 = backward_sub(L3.T, y3)
+check('forward substitution 3x3 exact', np.array_equal(y3, [6.0, 3.0, 1.0]), f'y={y3}')
+check('backward substitution 3x3 exact', np.array_equal(x3, [1.0, 1.0, 1.0]), f'x={x3}')
+A3 = L3 @ L3.T
+check('3x3 A x = b exact', np.array_equal(A3 @ x3, b3), f'A x={(A3 @ x3)}')
+
+# ---- worked 4x4 Cholesky example
+L4_true = np.array([[2.0, 0.0, 0.0, 0.0],
+                    [1.0, 2.0, 0.0, 0.0],
+                    [1.0, 1.0, 2.0, 0.0],
+                    [1.0, 1.0, 1.0, 2.0]])
+A4 = L4_true @ L4_true.T
+x4 = np.array([1.0, 1.0, 1.0, 1.0])
+b4 = A4 @ x4
+L4 = cholesky_unblocked(A4)
+check('4x4 L matches the integer factor', np.array_equal(L4, L4_true), f'\n{L4}')
+check('4x4 L L^T = A exact', np.array_equal(L4 @ L4.T, A4))
+x4h, _, y4 = cholesky_solve(A4, b4)
+check('4x4 solve recovers x', np.allclose(x4h, x4, atol=1e-14), f'x={x4h}')
+check('4x4 A x = b', np.allclose(A4 @ x4h, b4, atol=1e-12), f'residual={np.max(np.abs(A4 @ x4h - b4))}')
+check('4x4 logdet', abs(logdet_from_chol(L4) - np.log(np.linalg.det(A4))) < 1e-12)
+
+# ---- Crout vs Banachiewicz
+A = random_spd(12, rng)
+Lc = cholesky_unblocked(A, 'crout')
+Lb = cholesky_unblocked(A, 'banachiewicz')
+err = np.max(np.abs(Lc - Lb))
+check('Crout vs Banachiewicz', err < TOL, f'max |diff|={err:.2e}')
+
+# ---- unblocked == blocked == scipy, several sizes and block sizes
+for n, nb in [(1, 1), (5, 2), (8, 3), (16, 4), (31, 8), (40, 7), (64, 16)]:
+    A = random_spd(n, rng)
+    Lu = cholesky_unblocked(A)
+    Lblk = cholesky_blocked(A, nb=nb)
+    Lsp = scipy_cholesky(A, lower=True)
+    e1 = np.max(np.abs(Lu - Lblk))
+    e2 = np.max(np.abs(Lu - Lsp))
+    e3 = np.max(np.abs(Lu @ Lu.T - A))
+    check(f'unblocked vs blocked n={n} nb={nb}', e1 < TOL, f'max |diff|={e1:.2e}')
+    check(f'unblocked vs scipy n={n}', e2 < TOL, f'max |diff|={e2:.2e}')
+    check(f'reconstruction n={n}', e3 < 1e-12, f'max |LL^T-A|={e3:.2e}')
+
+# ---- banded Cholesky on pentadiagonal Whittaker matrices
+for N, lam in [(4, 1.0), (6, 1.0), (8, 10.0), (31, 25.0), (64, 0.3), (120, 4.0)]:
+    A = whittaker_matrix(N, lam)
+    Ld = cholesky_unblocked(A)
+    Lbnd = cholesky_banded(A, p=2)
+    e = np.max(np.abs(Ld - Lbnd))
+    fill = np.max(np.abs(np.tril(Lbnd, -3)))  # below the second subdiagonal
+    check(f'banded vs dense N={N} lam={lam:g}', e < TOL, f'max |diff|={e:.2e}')
+    check(f'zero fill-in N={N}', fill == 0.0, f'max |L below band|={fill:.2e}')
+
+# ---- banded forward/backward solve vs SciPy cho_solve_banded and dense solve
+for N, lam in [(4, 1.0), (6, 1.0), (8, 10.0), (31, 25.0), (64, 0.3), (120, 4.0)]:
+    A = whittaker_matrix(N, lam)
+    b = rng.standard_normal(N)
+    x_b, L_b, y_b = cholesky_banded_solve(A, b, p=2)
+    x_dense = np.linalg.solve(A, b)
+    ab = pack_lower_band(A, p=2)
+    cb = scipy_cholesky_banded(ab, lower=True)
+    x_sp = cho_solve_banded((cb, True), b)
+    e_dense = np.max(np.abs(x_b - x_dense))
+    e_sp = np.max(np.abs(x_b - x_sp))
+    e_y = np.max(np.abs(y_b - forward_sub(L_b, b)))
+    e_x = np.max(np.abs(x_b - backward_sub(L_b.T, y_b)))
+    check(f'banded solve vs numpy N={N}', e_dense < TOL, f'max |diff|={e_dense:.2e}')
+    check(f'banded solve vs cho_solve_banded N={N}', e_sp < TOL, f'max |diff|={e_sp:.2e}')
+    check(f'banded vs dense triangular N={N}', e_y < TOL and e_x < TOL,
+          f'fwd {e_y:.2e} bwd {e_x:.2e}')
+    # pack/unpack round trip on the lower triangle of A
+    e_pack = np.max(np.abs(unpack_lower_band(ab) - A))
+    check(f'pack/unpack N={N}', e_pack == 0.0, f'max |diff|={e_pack:.2e}')
+
+# worked 6x6 pentadiagonal solve is exact
+L6 = np.array([
+    [2.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 1.0, 2.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 1.0, 2.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 1.0, 2.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0, 1.0, 2.0],
+])
+A6 = L6 @ L6.T
+x6 = np.array([1.0, -1.0, 2.0, 0.0, 1.0, -2.0])
+b6 = A6 @ x6
+x6h, _, y6 = cholesky_banded_solve(A6, b6, p=2)
+check('6x6 banded solve exact', np.array_equal(x6h, x6) and np.array_equal(A6 @ x6h, b6),
+      f'x={x6h} y={y6}')
+
+# ---- general banded p=3
+n = 20
+A = np.diag(np.full(n, 6.0))
+for k, val in [(1, -1.5), (2, -0.7), (3, -0.2)]:
+    A += np.diag(np.full(n - k, val), k) + np.diag(np.full(n - k, val), -k)
+Ld = cholesky_unblocked(A)
+Lbnd = cholesky_banded(A, p=3)
+e = np.max(np.abs(Ld - Lbnd))
+check('banded p=3 vs dense', e < TOL, f'max |diff|={e:.2e}')
+
+# ---- flop formulae
+check('forward flops n=3', flop_forward(3) == 9)
+check('banded forward flops n=6 p=2', flop_forward_banded(6, 2) == 24)
+check('banded forward leading 2np', flop_forward_banded(100, 2) == 2 * 100 * 2 + 100 - 2 * 3)
+check('Cholesky flops n=4', flop_cholesky(4) == 4 * 5 * 9 // 6)
+check('Cholesky flops n=1', flop_cholesky(1) == 1)
+
+# ---- non-SPD detection
+try:
+    cholesky_unblocked(np.array([[1.0, 2.0], [2.0, 1.0]]))
+    check('indefinite matrix rejected', False)
+except np.linalg.LinAlgError:
+    check('indefinite matrix rejected', True)
+
+if not ok:
+    raise SystemExit('selftest FAILED')
+print('selftest passed')
+print(f'tolerance used: {TOL}')

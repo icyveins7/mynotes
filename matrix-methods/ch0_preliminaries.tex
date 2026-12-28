@@ -1,0 +1,585 @@
+\chapter*{Preliminary Reading}\label{ch:prelim}
+\addcontentsline{toc}{chapter}{Preliminary Reading}
+\markboth{Preliminary Reading}{Preliminary Reading}
+\setcounter{chapter}{0}
+
+This chapter is \textbf{Preliminary Reading} for the factorisations that follow. Chapter~1 assumes that the reader can already solve a triangular linear system, recognises a symmetric positive definite matrix when one appears, and has seen Gaussian elimination written as an \(LU\) factorisation. If those facts are already familiar, skip straight to \cref{ch:cholesky}. If any of them is rusty, the sections below spell every prerequisite out, with the same fully worked style as the rest of the notes.
+
+The mathematical indices in these notes are 1-based: the top-left entry of \(A\) is \(A_{11}\). The Python scripts that generate the numbers are 0-based, as NumPy is.
+
+\section{Why factor a matrix at all?}\label{sec:whyfactor}
+
+\subsection{The dense linear solve}
+
+The basic task is to solve
+\begin{equation}\label{eq:Axb}
+  A x \;=\; b,
+\end{equation}
+where \(A\in\R^{n\times n}\) is invertible and \(b\in\R^n\) is given. Cramer's rule writes each unknown as a ratio of determinants. That formula is exact, and it is a terrible algorithm: a naive determinant costs \(O(n!)\) arithmetic operations. Gaussian elimination, and every factorisation in these notes, exists to solve \eqref{eq:Axb} in \(O(n^3)\) operations instead.
+
+A dense unstructured solve still costs \(\Theta(n^3)\) work. For \(n=1000\) that is on the order of a billion floating-point operations: cheap on a modern CPU, and already expensive if one repeats it thousands of times.
+
+\subsection{Factor once, solve many right-hand sides}
+
+Often the same matrix \(A\) has to be solved against many right-hand sides \(b^{(1)},b^{(2)},\dots\). Examples: a time-stepping scheme with a fixed implicit operator, a covariance matrix applied to many data vectors, or a smoother whose penalty is fixed while the observations change.
+
+A factorisation splits the work into two stages.
+\begin{enumerate}
+  \item \textbf{Factor} \(A\) into a product of structured matrices. For a general square matrix the classical factorisation is \(PA=LU\), with \(L\) lower triangular, \(U\) upper triangular, and \(P\) a permutation. This stage costs \(O(n^3)\) flops and is done once.
+  \item \textbf{Solve} each right-hand side by two triangular solves. Those solves cost \(O(n^2)\) flops each.
+\end{enumerate}
+If there are \(k\) right-hand sides, the total cost is \(O(n^3 + k n^2)\). Re-running a dense solve from scratch would cost \(O(k n^3)\). As soon as \(k\) is larger than a small constant, the factorisation pays for itself.
+
+\begin{intuition}[the expensive part is discovering the triangular structure]
+Gaussian elimination is expensive because it has to \emph{create} zeros. Once \(A\) has been rewritten as a product of triangular factors, each subsequent solve only walks down a triangle and then back up. The zeros are already there.
+\end{intuition}
+
+\subsection{What a flop count is counting}
+
+A \emph{flop} in these notes is one floating-point addition, subtraction, multiplication, division, or square root. Leading-term counts such as \(\tfrac13 n^3\) ignore lower-order terms; exact counts are given when the algebra is short enough to sum in closed form. The point of a flop count is to compare algorithms, not to predict wall-clock time: modern hardware cares as much about memory traffic as about arithmetic, which is why \cref{sec:modern} revisits Cholesky from the point of view of cache.
+
+\subsection{Storage, not just arithmetic}
+
+A dense \(n\times n\) matrix occupies \(n^2\) floating-point numbers. A triangular factor occupies about \(n^2/2\). A banded factor with half-bandwidth \(p\) occupies about \(np\) numbers. Factorisations are therefore also compression schemes: they store the information in \(A\) in a form that triangular solves can consume.
+
+\section{Triangular matrices}\label{sec:triangular}
+
+\subsection{Lower-triangular matrices}
+
+A matrix \(L\in\R^{n\times n}\) is \emph{lower triangular} when every entry strictly above the diagonal is zero:
+\begin{equation}
+  L_{ij} \;=\; 0 \qquad\text{whenever } j>i.
+\end{equation}
+A typical \(3\times 3\) lower-triangular matrix looks like
+\[
+  L
+  \;=\;
+  \begin{bmatrix}
+    L_{11} & 0 & 0 \\
+    L_{21} & L_{22} & 0 \\
+    L_{31} & L_{32} & L_{33}
+  \end{bmatrix}.
+\]
+The product of two lower-triangular matrices is lower triangular, and the inverse of a nonsingular lower-triangular matrix is lower triangular. Those two facts are why triangular factors are convenient building blocks: they stay triangular under the operations a solver actually performs.
+
+\subsection{Upper-triangular matrices}
+
+A matrix \(U\) is \emph{upper triangular} when every entry strictly below the diagonal is zero:
+\begin{equation}
+  U_{ij} \;=\; 0 \qquad\text{whenever } i>j.
+\end{equation}
+If \(L\) is lower triangular, then \(L^T\) is upper triangular, and conversely. Cholesky writes \(A=LL^T\), so the second triangular solve is always against an upper-triangular matrix.
+
+\subsection{Nonsingularity is a diagonal condition}
+
+A triangular matrix is invertible if and only if every diagonal entry is nonzero. The determinant of a triangular matrix is the product of its diagonal entries, so
+\[
+  \det L \;=\; L_{11}L_{22}\cdots L_{nn}.
+\]
+A zero on the diagonal is therefore an immediate certificate that the triangular system has no unique solution.
+
+\subsection{Why a triangular system is easy}
+
+The first equation of \(Ly=b\) involves only \(y_1\). Once \(y_1\) is known, the second equation involves only \(y_2\). Each subsequent equation introduces one new unknown. There is never a coupled \(k\times k\) subsystem left to solve: the unknowns peel off one at a time. That is the whole content of forward and backward substitution.
+
+\section{Forward substitution}\label{sec:forward}
+
+\subsection{The system \texorpdfstring{\(Ly=b\)}{Ly = b}}
+
+Let \(L\) be lower triangular with \(L_{ii}\neq 0\), and let \(b\in\R^n\). The equation \(Ly=b\) reads, row by row,
+\begin{align}
+  L_{11} y_1 &= b_1, \label{eq:fwd1}\\
+  L_{21} y_1 + L_{22} y_2 &= b_2, \label{eq:fwd2}\\
+  L_{31} y_1 + L_{32} y_2 + L_{33} y_3 &= b_3, \label{eq:fwd3}\\
+  &\vdots \notag\\
+  L_{i1} y_1 + \cdots + L_{i,i-1} y_{i-1} + L_{ii} y_i &= b_i. \label{eq:fwdi}
+\end{align}
+
+\subsection{Solving for the first unknown}
+
+Equation \eqref{eq:fwd1} contains a single unknown. Divide by the nonzero diagonal:
+\begin{equation}\label{eq:fwdy1}
+  y_1 \;=\; \frac{b_1}{L_{11}}.
+\end{equation}
+
+\subsection{Solving for the second unknown}
+
+Substitute the known value of \(y_1\) into \eqref{eq:fwd2} and isolate \(y_2\):
+\begin{align}
+  L_{21} y_1 + L_{22} y_2 &= b_2 \notag\\
+  L_{22} y_2 &= b_2 - L_{21} y_1 \notag\\
+  y_2 &= \frac{b_2 - L_{21} y_1}{L_{22}}. \label{eq:fwdy2}
+\end{align}
+
+\subsection{The general forward step}
+
+Assume \(y_1,\dots,y_{i-1}\) are already known. Equation \eqref{eq:fwdi} rearranges to
+\begin{align}
+  L_{ii} y_i
+  &= b_i - \sum_{j=1}^{i-1} L_{ij} y_j, \notag\\
+  y_i
+  &= \frac{1}{L_{ii}}\Biggl(b_i - \sum_{j=1}^{i-1} L_{ij} y_j\Biggr).
+  \label{eq:forward}
+\end{align}
+The empty sum for \(i=1\) recovers \eqref{eq:fwdy1}. This is \emph{forward substitution}: one walks from the top of the triangle to the bottom, substituting already-computed unknowns as one goes.
+
+\begin{keyresult}[forward substitution]
+If \(L\) is lower triangular with nonzero diagonal, the unique solution of \(Ly=b\) is given by \eqref{eq:forward} for \(i=1,\dots,n\).
+\end{keyresult}
+
+\subsection{Exact flop count of forward substitution}
+
+Row \(i\) of \eqref{eq:forward} costs
+\begin{itemize}
+  \item \(i-1\) multiplications \(L_{ij}y_j\),
+  \item \(i-1\) subtractions,
+  \item \(1\) division by \(L_{ii}\).
+\end{itemize}
+That is \(2i-1\) flops. Summing over rows,
+\begin{align}
+  \sum_{i=1}^{n} (2i-1)
+  &= 2\cdot\frac{n(n+1)}{2} - n
+  = n(n+1) - n
+  = n^2.
+  \label{eq:flopfwd}
+\end{align}
+Forward substitution therefore costs exactly \(n^2\) flops, which is \(O(n^2)\). For \(n=3\) the count is \(\val{FlopFwdThree}\); for \(n=100\) it is \(\val{FlopFwdHundred}\).
+
+\section{Backward substitution}\label{sec:backward}
+
+\subsection{\texorpdfstring{The system \(L^T x = y\)}{The system L transpose x = y}}
+
+After Cholesky one has to solve \(L^T x = y\). Write \(U:=L^T\), so \(U\) is upper triangular with \(U_{ii}=L_{ii}\). The last equation of \(Ux=y\) involves only \(x_n\):
+\begin{align}
+  U_{nn} x_n &= y_n, \label{eq:bwdn}\\
+  U_{n-1,n-1} x_{n-1} + U_{n-1,n} x_n &= y_{n-1}, \label{eq:bwdn1}\\
+  &\vdots \notag\\
+  U_{ii} x_i + U_{i,i+1} x_{i+1} + \cdots + U_{in} x_n &= y_i. \label{eq:bwdi}
+\end{align}
+
+\subsection{Solving for the last unknown}
+
+Divide \eqref{eq:bwdn} by the diagonal:
+\begin{equation}\label{eq:bwdxn}
+  x_n \;=\; \frac{y_n}{U_{nn}} \;=\; \frac{y_n}{L_{nn}}.
+\end{equation}
+
+\subsection{The general backward step}
+
+Assume \(x_{i+1},\dots,x_n\) are already known. Isolate \(x_i\) in \eqref{eq:bwdi}:
+\begin{equation}\label{eq:backward}
+  x_i
+  \;=\;
+  \frac{1}{U_{ii}}\Biggl(y_i - \sum_{j=i+1}^{n} U_{ij} x_j\Biggr)
+  \;=\;
+  \frac{1}{L_{ii}}\Biggl(y_i - \sum_{j=i+1}^{n} L_{ji} x_j\Biggr).
+\end{equation}
+This is \emph{backward substitution}: one walks from the bottom of the triangle to the top.
+
+\begin{keyresult}[backward substitution]
+If \(U\) is upper triangular with nonzero diagonal, the unique solution of \(Ux=y\) is given by the first equality in \eqref{eq:backward} for \(i=n,\dots,1\).
+\end{keyresult}
+
+\subsection{Exact flop count of backward substitution}
+
+Row \(i\) now has \(n-i\) previously computed unknowns to the right of the diagonal. The flop count is \(2(n-i)+1\). Summing from \(i=n\) down to \(i=1\) is the same sum as \eqref{eq:flopfwd}, so backward substitution also costs exactly \(n^2\) flops. A Cholesky solve \(Ly=b\), \(L^T x=y\) therefore costs \(2n^2\) flops after the factorisation is in hand.
+
+\section{Worked triangular solve}\label{sec:trisolve-ex}
+
+\begin{example}[\(3\times 3\) forward and backward substitution]
+Take the lower-triangular factor
+\[
+  L
+  \;=\;
+  \input{generated/ex0_L.tex}
+  \qquad\text{so}\qquad
+  L^T
+  \;=\;
+  \input{generated/ex0_LT.tex},
+\]
+and the right-hand side \(b=(\val{PrelimB1},\val{PrelimB2},\val{PrelimB3})^T\). The product \(A=LL^T\) is
+\[
+  A
+  \;=\;
+  \input{generated/ex0_A.tex}.
+\]
+The linear system \(Ax=b\) is solved by \(Ly=b\) followed by \(L^T x=y\). Every arithmetic step is written out below.
+\end{example}
+
+\subsection{Forward substitution, every arithmetic step}
+
+The system \(Ly=b\) is
+\begin{align*}
+  \val{PrelimL11}\, y_1 &= \val{PrelimB1},\\
+  \val{PrelimLTwentyOne}\, y_1 + \val{PrelimL22}\, y_2 &= \val{PrelimB2},\\
+  \val{PrelimLThirtyOne}\, y_1 + \val{PrelimLThirtyTwo}\, y_2 + \val{PrelimL33}\, y_3 &= \val{PrelimB3}.
+\end{align*}
+
+\paragraph{First unknown.}
+\[
+  y_1
+  \;=\;
+  \frac{\val{PrelimB1}}{\val{PrelimL11}}
+  \;=\;
+  \val{PrelimY1}.
+\]
+
+\paragraph{Second unknown.}
+\begin{align*}
+  \val{PrelimL22}\, y_2
+  &= \val{PrelimB2} - \val{PrelimLTwentyOne}\cdot y_1
+  = \val{PrelimB2} - \val{PrelimLTwentyOne}\cdot\val{PrelimY1}
+  = \val{PrelimB2} - 12
+  = \val{PrelimFwdYtwoNum},\\
+  y_2
+  &= \frac{\val{PrelimFwdYtwoNum}}{\val{PrelimL22}}
+  = \val{PrelimY2}.
+\end{align*}
+
+\paragraph{Third unknown.}
+\begin{align*}
+  \val{PrelimL33}\, y_3
+  &= \val{PrelimB3}
+     - \val{PrelimLThirtyOne}\cdot y_1
+     - \val{PrelimLThirtyTwo}\cdot y_2 \\
+  &= \val{PrelimB3}
+     - \val{PrelimLThirtyOne}\cdot\val{PrelimY1}
+     - \val{PrelimLThirtyTwo}\cdot\val{PrelimY2}
+  = \val{PrelimB3} - 18 - 6
+  = \val{PrelimFwdYthreeNum},\\
+  y_3
+  &= \frac{\val{PrelimFwdYthreeNum}}{\val{PrelimL33}}
+  = \val{PrelimY3}.
+\end{align*}
+Thus \(y=(\val{PrelimY1},\val{PrelimY2},\val{PrelimY3})^T\).
+
+\subsection{Backward substitution, every arithmetic step}
+
+The system \(L^T x=y\) is
+\begin{align*}
+  \val{PrelimL11}\, x_1 + \val{PrelimLTwentyOne}\, x_2 + \val{PrelimLThirtyOne}\, x_3 &= \val{PrelimY1},\\
+  \val{PrelimL22}\, x_2 + \val{PrelimLThirtyTwo}\, x_3 &= \val{PrelimY2},\\
+  \val{PrelimL33}\, x_3 &= \val{PrelimY3}.
+\end{align*}
+
+\paragraph{Last unknown.}
+\[
+  x_3
+  \;=\;
+  \frac{\val{PrelimY3}}{\val{PrelimL33}}
+  \;=\;
+  \val{PrelimX3}.
+\]
+
+\paragraph{Second unknown.}
+\begin{align*}
+  \val{PrelimL22}\, x_2
+  &= \val{PrelimY2} - \val{PrelimLThirtyTwo}\cdot x_3
+  = \val{PrelimY2} - \val{PrelimLThirtyTwo}\cdot\val{PrelimX3}
+  = \val{PrelimBwdXtwoNum},\\
+  x_2
+  &= \frac{\val{PrelimBwdXtwoNum}}{\val{PrelimL22}}
+  = \val{PrelimX2}.
+\end{align*}
+
+\paragraph{First unknown.}
+\begin{align*}
+  \val{PrelimL11}\, x_1
+  &= \val{PrelimY1}
+     - \val{PrelimLTwentyOne}\cdot x_2
+     - \val{PrelimLThirtyOne}\cdot x_3 \\
+  &= \val{PrelimY1}
+     - \val{PrelimLTwentyOne}\cdot\val{PrelimX2}
+     - \val{PrelimLThirtyOne}\cdot\val{PrelimX3}
+  = \val{PrelimBwdXoneNum},\\
+  x_1
+  &= \frac{\val{PrelimBwdXoneNum}}{\val{PrelimL11}}
+  = \val{PrelimX1}.
+\end{align*}
+Thus \(x=(\val{PrelimX1},\val{PrelimX2},\val{PrelimX3})^T\).
+
+\subsection{Verification against \texorpdfstring{\(Ax=b\)}{Ax = b}}
+
+Multiply \(A\) by the computed \(x\):
+\begin{align*}
+  (Ax)_1 &= 1\cdot\val{PrelimX1} + 2\cdot\val{PrelimX2} + 3\cdot\val{PrelimX3} = 6 = b_1,\\
+  (Ax)_2 &= 2\cdot\val{PrelimX1} + 5\cdot\val{PrelimX2} + 8\cdot\val{PrelimX3} = 15 = b_2,\\
+  (Ax)_3 &= 3\cdot\val{PrelimX1} + 8\cdot\val{PrelimX2} + 14\cdot\val{PrelimX3} = 25 = b_3.
+\end{align*}
+The residual is exactly zero. The same two triangular solves, written for a general \(n\), are the second half of every Cholesky solver in Chapter~1.
+
+\section{Symmetric positive definite matrices}\label{sec:spd}
+
+\subsection{Symmetry}
+
+A matrix \(A\in\R^{n\times n}\) is \emph{symmetric} when \(A=A^T\), i.e.\ \(A_{ij}=A_{ji}\) for every pair \((i,j)\). Symmetry halves the storage and, more importantly, forces every eigenvalue to be real and every pair of eigenvectors belonging to distinct eigenvalues to be orthogonal.
+
+\subsection{The quadratic form}
+
+The \emph{quadratic form} associated with a symmetric matrix \(A\) is the scalar function
+\begin{equation}\label{eq:quadform}
+  q(x) \;=\; x^T A x \;=\; \sum_{i=1}^{n}\sum_{j=1}^{n} A_{ij} x_i x_j.
+\end{equation}
+Because \(A\) is symmetric, the cross terms \(A_{ij}x_i x_j\) and \(A_{ji}x_j x_i\) are equal, so one can also write
+\[
+  q(x)
+  \;=\;
+  \sum_{i=1}^{n} A_{ii} x_i^2
+  \;+\;
+  2\sum_{1\le i<j\le n} A_{ij} x_i x_j.
+\]
+The related function \(f(x)=\tfrac12 x^T A x\) is the one that appears in least-squares and energy minimisation; the factor \(\tfrac12\) is bookkeeping, so that \(\nabla f(x)=Ax\).
+
+\subsection{Definition of positive definiteness}
+
+A symmetric matrix \(A\) is \emph{positive definite} when
+\begin{equation}\label{eq:spddef}
+  x^T A x \;>\; 0 \qquad\text{for every } x\in\R^n\setminus\{0\}.
+\end{equation}
+The abbreviation is SPD: symmetric positive definite. If the inequality is weakened to \(x^T A x\ge 0\), the matrix is \emph{positive semi-definite}. If \(x^T A x\) takes both signs, the matrix is \emph{indefinite}.
+
+\subsection{Geometric intuition: a strictly convex bowl}
+
+The graph of \(f(x)=\tfrac12 x^T A x\) is a quadratic surface. Positive definiteness says that the surface sits strictly above the origin in every direction except at \(x=0\), where it touches zero. In two dimensions the level sets \(x^T A x = c\) are ellipses, and the graph is a bowl. An indefinite quadratic form has hyperbolic level sets and a saddle: some directions go up, others go down.
+
+\Cref{fig:spdgeom} draws both pictures. The SPD matrix
+\[
+  A_{\mathrm{SPD}}
+  \;=\;
+  \input{generated/ex0_Aspd.tex}
+\]
+has eigenvalues \(\val{SpdEigOne}\) and \(\val{SpdEigTwo}\), both positive, and determinant \(\val{SpdDet}\). The indefinite matrix
+\[
+  A_{\mathrm{indef}}
+  \;=\;
+  \input{generated/ex0_Aindef.tex}
+\]
+has eigenvalues \(\val{IndefEigOne}\) and \(\val{IndefEigTwo}\), of opposite sign, and determinant \(\val{IndefDet}\). On the four sample directions \((1,0)\), \((0,1)\), \((1,1)\) and \((1,-1)\), the SPD quadratic form takes the positive values \(\val{SpdQuad1}\), \(\val{SpdQuad2}\), \(\val{SpdQuad3}\) and \(\val{SpdQuad4}\). The indefinite form takes the values \(\val{IndefQuad1}\), \(\val{IndefQuad2}\), \(\val{IndefQuad3}\) and \(\val{IndefQuad4}\): the last of these is negative, which already certifies indefiniteness.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_spd_geometry.pdf}
+\caption{Level sets of the quadratic form \(x^T A x\). Left: an SPD matrix produces nested ellipses, the contours of a strictly convex bowl. Right: an indefinite matrix produces hyperbolas, the contours of a saddle. The black curve on the right is the zero level set.}
+\label{fig:spdgeom}
+\end{figure}
+
+\begin{intuition}[a bowl has a unique lowest point]
+If \(f(x)=\tfrac12 x^T A x - b^T x\) and \(A\) is SPD, then \(f\) is strictly convex: the Hessian is \(A\), whose eigenvalues are positive. A strictly convex function has at most one critical point, and that critical point is the unique global minimiser. Solving \(Ax=b\) is therefore the same problem as minimising a bowl.
+\end{intuition}
+
+\subsection{Eigenvalues of an SPD matrix}
+
+Let \(A=A^T\) have eigen-decomposition \(A=Q\Lambda Q^T\) with \(Q\) orthogonal. Then
+\[
+  x^T A x
+  \;=\;
+  (Q^T x)^T \Lambda (Q^T x)
+  \;=\;
+  \sum_{i=1}^{n} \lambda_i z_i^2,
+  \qquad z:=Q^T x.
+\]
+The right-hand side is positive for every \(z\neq 0\) if and only if every \(\lambda_i>0\). Hence
+\begin{equation}\label{eq:spdeig}
+  A\text{ is SPD}
+  \quad\Longleftrightarrow\quad
+  A=A^T\text{ and every eigenvalue of \(A\) is positive}.
+\end{equation}
+In particular an SPD matrix is invertible: zero is not an eigenvalue.
+
+\subsection{Positive diagonal entries}
+
+Take the standard basis vector \(e_i\). Then \(e_i^T A e_i = A_{ii}\). Positive definiteness therefore forces
+\begin{equation}\label{eq:posdiag}
+  A_{ii} \;>\; 0 \qquad\text{for every } i.
+\end{equation}
+The converse is false: a matrix can have a positive diagonal and still be indefinite. The diagonal test is a cheap necessary condition, useful as a first sanity check before a factorisation is attempted.
+
+\subsection{Leading principal minors}
+
+The \emph{leading principal submatrix} of order \(k\) is the top-left \(k\times k\) block \(A_{1:k,1:k}\). Sylvester's criterion says that a symmetric matrix is SPD if and only if every leading principal minor is positive:
+\begin{equation}\label{eq:sylvester}
+  \det(A_{1:k,1:k}) \;>\; 0 \qquad\text{for } k=1,\dots,n.
+\end{equation}
+For the \(3\times 3\) matrix \(A=LL^T\) of \cref{sec:trisolve-ex}, the three leading minors are \(\val{PrelimMinor1}\), \(\val{PrelimMinor2}\) and \(\val{PrelimMinor3}\), all positive. For the \(4\times 4\) matrix of Chapter~1 they are \(\val{ExOneMinor1}\), \(\val{ExOneMinor2}\), \(\val{ExOneMinor3}\) and \(\val{ExOneMinor4}\).
+
+Sylvester's criterion is a theorem, not an algorithm: computing \(n\) determinants is more expensive than attempting a Cholesky factorisation, and the factorisation fails at the first non-positive pivot precisely when the matrix is not SPD.
+
+\subsection{Where SPD matrices show up}
+
+SPD matrices are not a special taste. They appear whenever a quadratic energy is strictly convex.
+\begin{itemize}
+  \item \textbf{Gram matrices.} If \(X\in\R^{m\times n}\) has linearly independent columns, then \(A=X^T X\) is SPD: \(x^T A x = \|Xx\|_2^2 > 0\) for \(x\neq 0\).
+  \item \textbf{Covariance matrices.} A covariance \(\Sigma=\mathbb E[(z-\mu)(z-\mu)^T]\) is always symmetric positive semi-definite. It is SPD when no nonzero linear combination of the coordinates is almost surely constant.
+  \item \textbf{Normal equations.} Least squares \(\min_x \|Bx-c\|_2^2\) produces the normal equations \(B^T B x = B^T c\). If \(B\) has full column rank, \(B^T B\) is SPD.
+  \item \textbf{Penalised smoothing.} The Whittaker matrix \(W+\lambda D_2^T D_2\) of the anomaly-detection notes is SPD for every \(\lambda\ge 0\) whenever the diagonal weight matrix \(W\) is positive: the identity (or \(W\)) lifts the positive semi-definite penalty \(D_2^T D_2\) to a positive definite matrix. For \(N=\val{WhittakerN}\) and \(\lambda=\val{WhittakerLam}\),
+    \[
+      D_2^T D_2
+      \;=\;
+      \input{generated/ex0_K4.tex},
+      \qquad
+      I + D_2^T D_2
+      \;=\;
+      \input{generated/ex0_W4.tex}.
+    \]
+    Both matrices are symmetric; only the second is positive definite, because \(D_2\) annihilates straight lines.
+\end{itemize}
+
+\subsection{Why SPD guarantees nonzero pivots}
+
+Gaussian elimination on an SPD matrix never meets a zero pivot, and never needs a row exchange to stay stable. The first pivot is \(A_{11}>0\) by \eqref{eq:posdiag}. After one elimination step the trailing Schur complement is itself SPD (this is proved in \cref{sec:schur}), so its top-left entry is positive, and the argument repeats. Every pivot is therefore positive.
+
+\subsection{Why SPD Cholesky needs no pivoting}
+
+A second, quantitative reason is growth. If \(A=LL^T\) with \(L_{ii}>0\), then
+\[
+  A_{ii}
+  \;=\;
+  \sum_{k=1}^{i} L_{ik}^2
+  \;\ge\;
+  L_{ij}^2
+  \qquad\text{for every } j\le i,
+\]
+so \(|L_{ij}|\le\sqrt{A_{ii}}\). Entries of \(L\) cannot grow larger than the square roots of the diagonal of \(A\). Partial pivoting, which exists to stop growth in general Gaussian elimination, has nothing to do here.
+
+\begin{caution}[SPD is a strict hypothesis]
+If \(A\) is symmetric but indefinite, a Cholesky factorisation with real arithmetic does not exist: some diagonal formula asks for the square root of a negative number. If \(A\) is only semi-definite, a zero pivot appears. Chapter~1 treats both failures as clean exits, not as invitations to continue with a complex square root.
+\end{caution}
+
+\section{Gaussian elimination and \texorpdfstring{\(LU\)}{LU}}\label{sec:lu}
+
+\subsection{Elimination as a sequence of rank-1 updates}
+
+Gaussian elimination on a general invertible matrix \(A\) proceeds column by column. At step \(k\), one uses the pivot \(A_{kk}\) to clear the entries below it. If \(\ell_{ik}=A_{ik}/A_{kk}\) for \(i>k\), the update of the trailing submatrix is
+\begin{equation}\label{eq:geupdate}
+  A_{ij}
+  \;\leftarrow\;
+  A_{ij} - \ell_{ik} A_{kj},
+  \qquad i>k,\; j>k.
+\end{equation}
+The multipliers \(\ell_{ik}\) are stored below the diagonal. After \(n-1\) steps the original array holds \(U\) in its upper triangle and the strict lower triangle of \(L\), with \(L_{ii}=1\).
+
+\subsection{The factorisation \texorpdfstring{\(A=LU\)}{A = LU}}
+
+Collecting the multipliers into a unit lower-triangular matrix \(L\) (ones on the diagonal) and the eliminated matrix into an upper-triangular matrix \(U\) produces
+\begin{equation}\label{eq:lu}
+  A \;=\; LU.
+\end{equation}
+Solving \(Ax=b\) then becomes \(Ly=b\) by forward substitution and \(Ux=y\) by backward substitution.
+
+\subsection{A fully numeric \texorpdfstring{\(3\times 3\)}{3x3} elimination}
+
+Start from the same SPD matrix as in \cref{sec:trisolve-ex}:
+\[
+  A
+  \;=\;
+  \begin{bmatrix}
+    1 & 2 & 3 \\
+    2 & 5 & 8 \\
+    3 & 8 & 14
+  \end{bmatrix}.
+\]
+The first pivot is \(A_{11}=1\). The multipliers are \(\ell_{21}=2/1=2\) and \(\ell_{31}=3/1=3\). Subtract \(2\) times row~1 from row~2, and \(3\) times row~1 from row~3:
+\begin{align*}
+  \text{row 2} &\leftarrow (2,5,8) - 2\cdot(1,2,3) = (0,1,2),\\
+  \text{row 3} &\leftarrow (3,8,14) - 3\cdot(1,2,3) = (0,2,5).
+\end{align*}
+The second pivot is \(1\). The multiplier is \(\ell_{32}=2/1=2\). Subtract \(2\) times the new row~2 from row~3:
+\[
+  \text{row 3} \leftarrow (0,2,5) - 2\cdot(0,1,2) = (0,0,1).
+\]
+The upper-triangular factor is therefore
+\[
+  U
+  \;=\;
+  \begin{bmatrix}
+    1 & 2 & 3 \\
+    0 & 1 & 2 \\
+    0 & 0 & 1
+  \end{bmatrix},
+\]
+and the unit lower-triangular factor is
+\[
+  L
+  \;=\;
+  \begin{bmatrix}
+    1 & 0 & 0 \\
+    2 & 1 & 0 \\
+    3 & 2 & 1
+  \end{bmatrix}.
+\]
+A direct multiplication confirms \(LU=A\). This \(L\) is exactly the factor used in the triangular-solve example above. Because \(A\) is SPD, the pivots stayed positive and no row exchange was required.
+
+\subsection{Why a general matrix needs pivoting}
+
+If a pivot \(A_{kk}\) is zero, the multiplier \(A_{ik}/A_{kk}\) is undefined. If a pivot is merely tiny, the multiplier is huge, and the update \eqref{eq:geupdate} subtracts large nearly-equal numbers: accuracy is lost. Partial pivoting swaps the current row with a later row whose entry in column \(k\) has largest absolute value. The factorisation becomes
+\begin{equation}\label{eq:palu}
+  PA \;=\; LU,
+\end{equation}
+with \(P\) a permutation matrix. Every modern dense LU routine (LAPACK \texttt{dgetrf} and its callers) uses partial pivoting.
+
+\subsection{Flop count of LU}
+
+The update \eqref{eq:geupdate} at step \(k\) costs about \(2(n-k)^2\) flops. Summing over \(k\) gives the leading term
+\begin{equation}\label{eq:floplu}
+  \tfrac23 n^3
+\end{equation}
+flops. For \(n=100\) that leading term is \(\val{FlopLuLeadHundred}\); for \(n=1000\) it is \(\val{FlopLuLeadThousand}\). Chapter~1 shows that Cholesky does the same job for an SPD matrix in half the arithmetic.
+
+\section{Symmetric \texorpdfstring{\(LDL^T\)}{LDL transpose}, and the bridge to Cholesky}\label{sec:ldlt}
+
+\subsection{Symmetry removes the need for a separate \texorpdfstring{\(U\)}{U}}
+
+Suppose \(A=A^T\) and Gaussian elimination succeeds without pivoting, producing \(A=LU\) with \(L\) unit lower triangular. Then
+\[
+  U \;=\; L^{-1} A.
+\]
+The matrix \(L^{-1}A\) is not obviously symmetric, but one can factor the diagonal of \(U\) out. Write \(U=D\tilde U\) with \(D=\diag(U_{11},\dots,U_{nn})\) and \(\tilde U\) unit upper triangular. Symmetry of \(A\) forces \(\tilde U = L^T\), and one obtains the \emph{\(LDL^T\) factorisation}
+\begin{equation}\label{eq:ldlt}
+  A \;=\; L D L^T,
+\end{equation}
+with \(L\) unit lower triangular and \(D\) diagonal. The factorisation stores one triangle and one diagonal, rather than two triangles.
+
+\subsection{The same \texorpdfstring{\(3\times 3\)}{3x3} matrix in \texorpdfstring{\(LDL^T\)}{LDL transpose} form}
+
+In the elimination above, \(U\) already has unit diagonal, so \(D=I\) and \(A=L L^T\). That is a coincidence of this particular matrix: its Cholesky factor happens to have ones on the diagonal. For a general SPD matrix the Cholesky diagonal is not one, and \(LDL^T\) is the factorisation that keeps \(L\) unit-diagonal.
+
+\subsection{Positive definiteness makes \texorpdfstring{\(D\)}{D} positive}
+
+If \(A\) is SPD and \(A=LDL^T\), then for every \(y\neq 0\) the vector \(x=L^{-T} y\) is nonzero, and
+\[
+  y^T D y
+  \;=\;
+  y^T L^{-1} A L^{-T} y
+  \;=\;
+  x^T A x
+  \;>\; 0.
+\]
+Hence \(D\) itself is SPD, which for a diagonal matrix means
+\begin{equation}\label{eq:dpos}
+  D_{ii} \;>\; 0 \qquad\text{for every } i.
+\end{equation}
+The pivots of symmetric Gaussian elimination on an SPD matrix are exactly these positive numbers \(D_{ii}\).
+
+\subsection{Splitting the diagonal and absorbing it into \texorpdfstring{\(L\)}{L}}
+
+Because every \(D_{ii}\) is positive, the square root \(D^{1/2}:=\diag(\sqrt{D_{11}},\dots,\sqrt{D_{nn}})\) is real. Insert it twice:
+\begin{align}
+  A
+  &= L D L^T
+  = L\, D^{1/2} D^{1/2}\, L^T
+  = \bigl(L D^{1/2}\bigr)\bigl(L D^{1/2}\bigr)^T.
+  \label{eq:absorb}
+\end{align}
+Define \(\tilde L := L D^{1/2}\). Then \(\tilde L\) is lower triangular with positive diagonal \(\tilde L_{ii}=\sqrt{D_{ii}}\), and
+\begin{equation}\label{eq:cholbridge}
+  A \;=\; \tilde L \tilde L^T.
+\end{equation}
+This is the Cholesky factorisation. The rest of Chapter~1 derives the same factorisation directly from the product \(\tilde L\tilde L^T\), without passing through Gaussian elimination, and then explains how modern libraries actually compute it.
+
+\begin{keyresult}[the bridge]
+For an SPD matrix, Gaussian elimination without pivoting produces \(A=LDL^T\) with \(D>0\). Absorbing \(D^{1/2}\) into \(L\) produces the Cholesky factorisation \(A=\tilde L\tilde L^T\).
+\end{keyresult}
+
+\subsection{What Chapter~1 adds}
+
+The direct Cholesky formulae never form \(D\) and never form a unit-diagonal \(L\). They compute \(\tilde L\) in one pass. They also make the flop count, the banded special case, and the blocked LAPACK organisation easy to see. The preliminary facts used constantly from here on are: triangular solves cost \(n^2\) flops, SPD matrices have positive eigenvalues and positive leading minors, and a Cholesky factorisation is the SPD specialisation of \(LU\).

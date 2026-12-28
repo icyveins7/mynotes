@@ -1,0 +1,55 @@
+# Build matrix_methods.pdf and publish it on a GitHub release.
+# Tag push:  git tag matrix-methods-v1 && git push origin matrix-methods-v1
+# Manual:    Actions tab → Run workflow (uploads the PDF artifact; a release
+#             is created only when the run's ref is a matrix-methods-v* tag).
+
+name: Release matrix methods notes
+
+on:
+  push:
+    tags:
+      - "matrix-methods-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile matrix methods notes
+        uses: xu-cheng/latex-action@v4
+        with:
+          root_file: matrix_methods.tex
+          working_directory: matrix-methods
+          # latexmk -pdf runs pdflatex and repeats until the TOC, hyperref,
+          # and cleveref labels settle. This document takes three passes.
+          # figures/ and generated/ are already committed, so there is no Python step.
+          # The image is a full TeX Live, which covers the preamble:
+          # scrreprt (koma-script), lmodern, geometry, amsmath, amssymb, amsthm,
+          # mathtools, bm, microtype, xcolor, graphicx, booktabs, enumitem,
+          # csquotes, caption, float, tcolorbox, tikz, hyperref, cleveref.
+          args: -pdf -file-line-error -halt-on-error -interaction=nonstopmode
+
+      - name: Upload PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrix_methods
+          path: matrix-methods/matrix_methods.pdf
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'matrix-methods-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Matrix methods notes ${{ github.ref_name }}
+          files: matrix-methods/matrix_methods.pdf
+          fail_on_unmatched_files: true
+          body: |
+            Compiled lecture notes for matrix methods (${{ github.ref_name }}).
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
