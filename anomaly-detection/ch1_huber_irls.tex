@@ -1231,7 +1231,13 @@ The scripts set this value exactly. The factor is \(h^3\), not \(h^4\): the data
 
 \textbf{Intuition.} The iteration count controls how completely the robust weights settle. The detection cutoff controls how large a residual score must be before a stretch is flagged. Huber is run first because it is convex. Tukey is run second, from that warm start, because it can drive outlier weights to zero.
 
-\textbf{Calculation.} Start from the ordinary Whittaker fit, run Huber IRLS until \(\|b^{\mathrm{new}}-b\|_\infty\) falls below a tolerance such as \(10^{-8}\), then run the Tukey finish from the Huber solution with the same stopping rule. On the records of this chapter, Huber typically takes on the order of \(5\) to \(15\) solves and the Tukey finish takes a handful more. Always warm-start Tukey from Huber.
+\textbf{Calculation.} Start from the ordinary Whittaker fit and run Huber IRLS until the largest sample movement falls below a tolerance scaled to the noise floor. The stopping measure is the infinity norm
+\begin{equation}\label{eq:checkstop}
+  \|b^{\mathrm{new}}-b\|_\infty
+  \;=\;
+  \max_n \bigl|b^{\mathrm{new}}_n-b_n\bigr|.
+\end{equation}
+The iteration stops when the single biggest-moving sample has stopped moving. An \(\ell_2\) average would dilute a local movement under an anomaly across the whole record. Use a tolerance between \(10^{-3}\hat\sigma\) and \(10^{-4}\hat\sigma\), for example \(10^{-4}\hat\sigma\). That threshold sits well below one noise standard deviation, so the residual \(z\)-scores have already settled, and it remains safely above \texttt{float32} rounding noise. A bare threshold such as \(10^{-8}\) depends on the units of the signal and is unreachable in \texttt{float32}. Then run the Tukey finish from the Huber solution with the same stopping rule. On the records of this chapter, Huber typically takes on the order of \(5\) to \(15\) solves and the Tukey finish takes a handful more. Always warm-start Tukey from Huber.
 
 For detection, form \(r=x-b\). A pointwise spike is flagged when \(|r_n|/\hat\sigma\) exceeds \(3\) or \(4\). A bump or an oscillation is scored by the multi-scale window energy \(E(n,L)\) of \eqref{eq:energy}, with a working cut
 \begin{equation}\label{eq:checknlp}
@@ -1255,7 +1261,7 @@ Parameter & Order & Calculation \\
 \(\lambda\) & 5 & \((L_c/2\pi)^4\); in \texttt{float32}, switch to P-splines near \(L_c=\val{PsLcOneEighty}\) \\
 \(h\), \(K\) & 6 & \(h\approx L_c/10\); \(K\approx N/h+p\) with \(p=3\) \\
 \(\lambda_{\mathrm{knot}}\) & 7 & \(\lambda_{\mathrm{raw}}/h^3\), with \(\lambda_{\mathrm{raw}}=(L_c/2\pi)^4\) \\
-iterations, cutoff & 8 & Huber to tolerance, then Tukey; \(|r_n|/\hat\sigma>3\) or \(4\), or \(-\log_{10}p>4\) \\
+iterations, cutoff & 8 & stop when \(\max_n|b^{\mathrm{new}}_n-b_n|<10^{-4}\hat\sigma\); Huber, then Tukey; \(|r_n|/\hat\sigma>3\) or \(4\), or \(-\log_{10}p>4\) \\
 \bottomrule
 \end{tabular}
 \caption{Parameter-setting checklist, in the order the values are chosen. The intuition for each row is in the subsections above. The P-spline rows are used when the solve runs in \texttt{float32}, or whenever a coarse knot grid is preferred.}
@@ -1277,7 +1283,7 @@ iterations, cutoff & 8 & Huber to tolerance, then Tukey; \(|r_n|/\hat\sigma>3\) 
   \item Smoothing parameter: \(\lambda \leftarrow (L_c/2\pi)^4\) (or Morozov / robust GCV).
   \item Build the pentadiagonal bands of \(K=D_2^T D_2\).
   \item Ordinary start: solve \((I+\lambda K)b=x\) by banded Cholesky.
-  \item Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty\) is below tolerance:
+  \item Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty=\max_n|b^{\mathrm{new}}_n-b_n|\) falls below \(10^{-4}\hat\sigma\):
     \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
       \item \(r\leftarrow x-b\);
       \item \(w_n\leftarrow\min(1,\delta/|r_n|)\), with \(w_n=1\) if \(r_n=0\);
