@@ -659,7 +659,7 @@ for a flat-top defect of width \(W\). Below that ratio the edge bend is cheap co
 The three widths of the experiment sit on either side of that rule: \(L_c/W=\val{PlatRatioNarrow}\) (narrow, recovered), \(L_c/W=\val{PlatRatioMid}\) (borderline, partial), and \(L_c/W=\val{PlatRatioWide}\) (wide, absorbed). If a plateau of width \(W\) must remain visible in the residual, choose \(L_c\) at least \(2W\) and preferably \(3W\), and check that this \(L_c\) is still shorter than the background features the smoother is supposed to follow.
 
 \begin{keyresult}[plateau absorption]
-On a Tukey-window plateau the flat interior pays no \(D_2\) penalty. Huber bridges a narrow plateau and the Tukey finish can then ignore it. Once \(W\gtrsim L_c\), Huber climbs onto the plateau, the residual drops below \(c\), and Tukey's biweight treats the absorbed samples as inliers. Keep \(L_c\gtrsim 2W\) to \(3W\) if the plateau must stay in the residual.
+On a Tukey-window plateau the flat interior pays no \(D_2\) penalty. Huber bridges a narrow plateau and the Tukey finish can then ignore it. Once \(W\gtrsim L_c\), a plateau of moderate height is climbed by Huber, the residual drops below \(c\), and Tukey's biweight treats the absorbed samples as inliers. Keep \(L_c\gtrsim 2W\) to \(3W\) if the plateau must stay in the residual. At a fixed width, height still matters: the next subsections show why a taller plateau of the same width can still be rejected.
 \end{keyresult}
 
 \subsection{Worked experiment: three plateau widths}\label{sec:plateauexp}
@@ -687,9 +687,118 @@ The record has the same length \(N=\val{PlatN}\), the same background family, an
 \label{tab:plateau}
 \end{table}
 
+\subsection{\texorpdfstring{Height versus width: \(h_{\mathrm{bow}}\propto\delta(W/L_c)^4\)}{Height versus width: the bow scales as delta times (W/Lc) to the fourth}}\label{sec:plateauheight}
+
+The three-width experiment kept the height fixed at \(A=\val{PlatHeight}\) and varied \(W\). Width is not the only parameter. At a fixed wide width, the height of the plateau decides whether the Huber warm start leaves a residual that Tukey's biweight can still see.
+
+\subsubsection{\texorpdfstring{Once the residual exceeds \(\delta\), the Huber pull ignores \(A\)}{Once the residual exceeds delta, the Huber pull ignores A}}
+
+Huber's influence function \eqref{eq:psi} is capped:
+\[
+  \bigl|\psi_\delta(r)\bigr|=\delta
+  \qquad\text{whenever }|r|>\delta.
+\]
+On a plateau of height \(A\), every sample whose residual still exceeds \(\delta\) therefore pulls the fit upward with force \(\delta\). That force does not grow when \(A\) grows. A plateau of height \(2\) and a plateau of height \(6\), of the same width, exert the same per-sample pull on a Huber fit that is still sitting more than \(\delta\) below them. The height \(A\) sets how far the observation lies above the background. It does not set how hard Huber is willing to climb.
+
+\subsubsection{Fourth-order balance, and the midpoint bow}
+
+The stationarity condition \eqref{eq:stat} equates that capped pull to the bendiness force,
+\begin{equation}\label{eq:plateaubalance}
+  \lambda\,(D_2^T D_2 b)_n \;\approx\; \delta
+\end{equation}
+on the plateau, for every sample whose residual is still above \(\delta\). The operator \(D_2^T D_2\) is a discrete fourth derivative: its interior stencil is \([1,-4,6,-4,1]\), as in \eqref{eq:stencil}. A smooth bow of height \(h_{\mathrm{bow}}\) spread over a width \(W\) has fourth derivative of size \(\sim h_{\mathrm{bow}}/W^4\). Balancing the two sides of \eqref{eq:plateaubalance} therefore gives
+\begin{equation}\label{eq:hbowlam}
+  h_{\mathrm{bow}} \;\propto\; \frac{\delta\, W^4}{\lambda}.
+\end{equation}
+The cutoff rule \eqref{eq:Lc} says \(\lambda\approx(L_c/2\pi)^4\). Substituting that \(\lambda\) into \eqref{eq:hbowlam} produces the height-versus-width scaling
+\begin{equation}\label{eq:hbow}
+  h_{\mathrm{bow}} \;\propto\; \delta\Bigl(\frac{W}{L_c}\Bigr)^4.
+\end{equation}
+The prefactor depends on the taper and on how much of the plateau is still in the capped regime, so \eqref{eq:hbow} is a scaling, in the same sense as the edge-bend estimate \eqref{eq:plateaubend}. The fourth power is the part that matters. Widening the plateau, or shortening \(L_c\), raises the bow quickly. The bow is the amount by which Huber climbs at the midpoint. It is set by \(\delta\), \(W\) and \(L_c\). Once the capped regime has been reached, it is not set by \(A\).
+
+\subsubsection{\texorpdfstring{Tukey rejects the plateau when \(A>c+h_{\mathrm{bow}}\)}{Tukey rejects the plateau when A exceeds c plus the bow}}
+
+After the Huber warm start, the midpoint of the plateau sits a height \(h_{\mathrm{bow}}\) above the true background, so the midpoint residual is about \(A-h_{\mathrm{bow}}\). Tukey's biweight ignores a sample only while the current residual still exceeds the cutoff \(c\). The finish can therefore reject the midpoint, and with it the rest of the plateau, when
+\begin{equation}\label{eq:tallreject}
+  A \;>\; c + h_{\mathrm{bow}}(W,L_c).
+\end{equation}
+If the midpoint residual has already fallen below \(c\), the biweight sees an inlier and the finish stays on the climbed fit.
+
+\subsubsection{A taller plateau is easier to reject}
+
+Fix the width \(W\) and the cutoff \(L_c\), and raise the height. The Huber bow \(h_{\mathrm{bow}}\) stays put, because the pull is capped. The midpoint residual \(A-h_{\mathrm{bow}}\) therefore grows with \(A\). A tall plateau clears \eqref{eq:tallreject} more easily than a moderate plateau of the same width. The moderate plateau is the dangerous one: Huber climbs most of the way, the midpoint residual drops through \(c\), and the Tukey finish never gets a residual large enough to reject.
+
+Always warm-start Tukey's biweight from Huber, not from ordinary \(\ell_2\). The ordinary \(\ell_2\) smoother is linear in the data, so its upward bow never saturates: the bow grows in proportion to the plateau height \(A\), and the fit absorbs a fixed fraction of \(A\) no matter how tall the plateau is. An \(\ell_2\) warm start is therefore dragged up onto tall plateaus as well, and the leftover residual stays a small fraction of \(A\). Huber's capped pull saturates the bow. That saturation is what leaves a tall plateau with a leftover residual \(A-h_{\mathrm{bow}}>c\), large enough for Tukey's biweight to reject the plateau cleanly.
+
+On the wide plateau of \cref{sec:plateauheightxp}, the ordinary midpoint bow is \(\val{PlatHPullLMod}\) at height \(\val{PlatHMod}\) and \(\val{PlatHPullLTall}\) at height \(\val{PlatHTall}\): the bow tracks the height, and the midpoint residual stays at \(\val{PlatHResidLMod}\) and \(\val{PlatHResidLTall}\), both well below \(c=\val{PlatHC}\). Raising the height further, from \(A=\val{PlatHMod}\) to \(A=\val{PlatHScale}\), multiplies the height by \(\val{PlatHHeightRatio}\). The ordinary bow grows by a factor \(\val{PlatHBowRatioL}\), matching that ratio. The Huber bow grows only by a factor \(\val{PlatHBowRatioH}\), from \(\val{PlatHPullHMod}\) to \(\val{PlatHPullHScale}\). The leftover Huber residual at the taller height is \(\val{PlatHResidHScale}\).
+
+\subsubsection{\texorpdfstring{Changing \(L_c\) moves the bow by the fourth power}{Changing Lc moves the bow by the fourth power}}
+
+Equation \eqref{eq:hbow} says \(h_{\mathrm{bow}}\) scales as \(L_c^{-4}\), because \(\lambda\) scales as \(L_c^4\) and the bow scales as \(1/\lambda\). Doubling \(L_c\) therefore cuts the continuum bow by \(2^4=\val{PlatHFourth}\). Halving \(L_c\) raises the continuum bow by the same factor \(\val{PlatHFourth}\). The minimum height that still clears \eqref{eq:tallreject} moves with that bow: a longer cutoff lowers \(h_{\mathrm{bow}}\) and makes a given plateau easier to reject, while a shorter cutoff raises \(h_{\mathrm{bow}}\) and lets a shorter plateau be absorbed.
+
+On the tall record of the next experiment, doubling the cutoff from \(L_c=\val{PlatHLc}\) to \(L_c=\val{PlatHTwoLc}\) reduces the measured Huber midpoint bow from \(\val{PlatHBowLc}\) to \(\val{PlatHBowTwoLc}\), a factor of \(\val{PlatHBowLcRatio}\). The bow falls, as the scaling requires. The measured factor is smaller than \(\val{PlatHFourth}\) because the finite tapered plateau is not a pure fourth-order bump, and because part of the tall plateau is still being climbed. The direction and the fourth-power origin are the content of \eqref{eq:hbow}.
+
+\subsection{Edges versus middle: why a failed plateau leaves two edge lobes}\label{sec:plateauedges}
+
+The midpoint is not the first place a wide plateau fails, and it is not the last place the residual survives.
+
+At each edge of the plateau, the clean samples immediately outside still pin the fit near the true background. The rod cannot jump. Close to those anchors the fitted background stays lower than it does at the midpoint, so the residual \(A-b\) is largest toward the edges. At the midpoint the fit is farthest from both anchors. That is where Huber's bow is highest, and where the residual \(A-b\) is smallest. The middle is therefore the first sample to drop through the Tukey cutoff \(c\).
+
+When that midpoint residual falls below \(c\), the biweight treats the middle as an inlier. The finish stays climbed onto the plateau there. The edges can still carry a residual large enough to be down-weighted, but with the middle held up the smoother has no route back to the true background. The flat top disappears from the residual. What remains is a residual with the middle collapsed and two lobes at the edges, one on each side of the absorbed plateau. That two-lobe shape is the characteristic residual of a failed plateau: a double-horn. A plateau that was rejected cleanly leaves a flat-top residual instead.
+
+The tall plateau of the same width behaves differently. Huber's capped bow still leaves the midpoint residual above \(c\). The biweight then zeros the plateau weights, the fit drops back to the true background, and the residual recovers the entire flat top.
+
+\subsection{Worked experiment: same width, two heights}\label{sec:plateauheightxp}
+
+The record is the plateau record of \cref{sec:plateauexp}, with the same background, noise seed, centre \(n=\val{PlatHCentre}\) and taper \(\alpha=\val{PlatHAlpha}\). The width is fixed at \(W=\val{PlatHW}\), so \(L_c/W=\val{PlatHRatio}\) at the chapter cutoff \(L_c=\val{PlatHLc}\). Two heights are compared:
+\begin{itemize}
+  \item a moderate height \(A=\val{PlatHMod}\), for which the midpoint residual after Huber falls below \(c\);
+  \item a tall height \(A=\val{PlatHTall}\), for which the midpoint residual after Huber stays above \(c\).
+\end{itemize}
+On the moderate record the MAD estimator returns \(\hat\sigma=\val{PlatHSigmaHat}\), so \(\delta=\val{PlatHDelta}\) and \(c=\val{PlatHC}\). The tall record gives \(c=\val{PlatHCTall}\).
+
+\Cref{fig:plateauheight} shows the two fits and the two Tukey residuals. \Cref{tab:plateauheight} records the midpoint numbers.
+\begin{itemize}
+  \item Moderate height \(A=\val{PlatHMod}\). Huber climbs by \(\val{PlatHPullHMod}\) at the midpoint. The midpoint residual after Huber is \(\val{PlatHResidHMod}\), below \(c=\val{PlatHC}\). On the flat-top shoulders the Huber residual is larger: \(\val{PlatHShoulderHLMod}\) on the left and \(\val{PlatHShoulderHRMod}\) on the right. The Tukey finish then stays on the plateau, with midpoint pull \(\val{PlatHPullTMod}\) and midpoint weight \(\val{PlatHWtTMod}\). The midpoint residual collapses to \(\val{PlatHResidTMod}\). The leftover residual sits at the two edges, reaching \(\val{PlatHEdgeTLMod}\) on the left and \(\val{PlatHEdgeTRMod}\) on the right.
+  \item Tall height \(A=\val{PlatHTall}\). Huber's capped bow is \(\val{PlatHPullHTall}\), close to the moderate bow \(\val{PlatHPullHMod}\). The midpoint residual after Huber is \(\val{PlatHResidHTall}\), which exceeds \(c=\val{PlatHCTall}\). The Tukey finish returns the midpoint pull to \(\val{PlatHPullTTall}\) and the midpoint residual to \(\val{PlatHResidTTall}\): the fit snaps back to the true background, and the residual recovers the entire flat-top plateau.
+\end{itemize}
+The gap \(A-h_{\mathrm{bow}}\) predicted by the scaling is \(\val{PlatHGapMod}\) at the moderate height and \(\val{PlatHGapTall}\) at the tall height. The measured Huber midpoint residuals, \(\val{PlatHResidHMod}\) and \(\val{PlatHResidHTall}\), sit on either side of \(c\), which is the split in \eqref{eq:tallreject}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_plateau_height.pdf}
+\caption{Same plateau width \(W=\val{PlatHW}\) and cutoff \(L_c=\val{PlatHLc}\), two heights. Left: moderate height \(A=\val{PlatHMod}\). Huber bows upward, the midpoint residual falls below \(c\), and the Tukey finish stays on the plateau. The residual loses the flat top and keeps two edge lobes. Right: tall height \(A=\val{PlatHTall}\). Huber's capped bow still leaves the midpoint residual above \(c\), so the Tukey finish returns to the true background and the residual recovers the flat-top plateau. Dashed lines on the residual panels mark \(\pm c\). The shaded band is the window support.}
+\label{fig:plateauheight}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\scriptsize
+\resizebox{\linewidth}{!}{\input{generated/ex5_height.tex}}
+\caption{Same width \(W=\val{PlatHW}\), two heights. The Huber bow is the midpoint pull \(b_n-b_n^\star\). Edge residuals are the most extreme Tukey residual on the left and right thirds of the window support. At the moderate height the middle is absorbed and the edges carry the leftover residual. At the tall height the Tukey midpoint pull falls back near zero and the residual recovers the plateau.}
+\label{tab:plateauheight}
+\end{table}
+
+\begin{example}[reading the two heights]
+Both plateaus have width \(W=\val{PlatHW}\). The moderate plateau is absorbed because Huber has already brought the midpoint residual down to \(\val{PlatHResidHMod}\). The tall plateau is rejected because the same capped bow leaves a midpoint residual of \(\val{PlatHResidHTall}\). Height helped the tall plateau: the extra height remained in the residual after Huber, and Tukey's biweight could still see it.
+\end{example}
+
+\subsection{When a wide moderate plateau cannot be avoided}
+
+A longer cutoff \(L_c\) reduces \(h_{\mathrm{bow}}\) and is the first remedy, provided the longer cutoff is still shorter than the background features the smoother must follow. When \(L_c\) cannot be increased for the whole record, three local repairs are available.
+\begin{itemize}
+  \item \textbf{Coarse-to-fine \(\lambda\) annealing.} Start from a large \(\lambda\), so the first Huber fit bridges under the plateau and leaves a residual above \(c\). Mask or down-weight the samples that the Tukey finish rejects, then repeat at the working \(\lambda\) on the remaining samples.
+  \item \textbf{Edge-bracketed masking.} The two edge lobes of a failed residual locate the plateau even when the middle has been absorbed. Bracket the stretch between those lobes, exclude it from the data term, and refit the background on the clean samples on either side.
+  \item \textbf{Smooth-plus-TV decomposition.} Split the record into a smooth background and a piecewise-constant, or otherwise blocky, component. A total-variation penalty can hold a flat-top plateau in the blocky component, while the Whittaker penalty keeps the background smooth.
+\end{itemize}
+
 \section{P-splines, and why coarse fitting rescues \texttt{float32} solvers}\label{sec:pspline}
 
 The Whittaker smoother of the previous sections is solved in IEEE-754 double precision by the accompanying scripts. Embedded detectors, GPU kernels, and many production pipelines work in single precision. This section explains why the raw sample-by-sample system \(I+\lambda D_2^T D_2\) becomes unsafe in \texttt{float32} as soon as \(L_c\) reaches a few hundred samples, and why an Eilers--Marx P-spline --- a coarse B-spline grid with a Whittaker penalty on the knot coefficients --- restores a well-conditioned banded solve.
+
+\begin{remark}[why P-splines were invented]
+Eilers and Marx introduced P-splines in 1996 to settle a modelling dilemma, not a floating-point one. Regression with B-splines and \(K\ll N\) coefficients was fast, and it forced a choice of how many knots to place and where to put them. Smoothing splines avoided that choice by placing a knot at every data point and penalising the continuous integral \(\int\bigl(f''(t)\bigr)^2\,dt\), at the price of an \(N\times N\) system and integral penalty matrices. P-splines keep a moderately dense, evenly spaced grid of \(K\ll N\) B-splines, with no search over knot locations, and replace the integral by the discrete difference penalty \(\lambda\|D_2\theta\|_2^2\) on the knot coefficients. The same construction accepts arbitrarily or unevenly spaced samples and solves a small \(K\times K\) system. In the uniformly sampled one-dimensional setting of these notes, that coarse knot grid also has a numerical payoff: the condition number drops by a factor of \(h^4\), and the \texttt{float32} solve stays well conditioned. The rest of this section is about that payoff.
+\end{remark}
 
 \subsection{\texorpdfstring{Why raw Whittaker fails in \texttt{float32}: the power-of-4 trap}{Why raw Whittaker fails in float32: the power-of-4 trap}}
 
@@ -1038,6 +1147,127 @@ The P-spline solves stay accurate across the same range. At \(L_c=\val{PsLcFail}
 At \(L_c=\val{PsLcNinety}\) the raw system is still factorable in \texttt{float32}, and its relative error is already \(\val{PsRelRawNinety}\). The P-spline with \(h=20\) returns the same background as its \texttt{float64} twin to \(\val{PsRelPsTwentyNinety}\). Nothing about the statistical model has changed. The only change is the discretisation: \(K=\val{PsKTwenty}\) knot coefficients instead of \(N=\val{PsN}\) sample values, and a penalty whose units match that coarser grid.
 \end{example}
 
+\section{Practical parameter-setting checklist}\label{sec:checklist}
+
+This section is the order in which the parameters are set once a solver is in hand. Each item has two parts: what the parameter controls, and the formula or rule that fixes its value. The derivations are in the earlier sections; the formulae are repeated here so the checklist can be used on its own.
+
+\subsection{\texorpdfstring{Noise scale \(\hat\sigma\)}{Noise scale sigma-hat}}
+
+\textbf{Intuition.} \(\hat\sigma\) is the noise amplitude of the record after a locally constant background has been removed. Every robust cutoff below is a multiple of this scale.
+
+\textbf{Calculation.} Take first differences \(\Delta x_n=x_{n+1}-x_n\) and set
+\begin{equation}\label{eq:checksigma}
+  \hat\sigma
+  \;=\;
+  \frac{\median\bigl(|\Delta x|\bigr)}{0.6745\,\sqrt{2}},
+\end{equation}
+as in \eqref{eq:madsigma}. Estimate \(\hat\sigma\) from the raw record, before any background removal.
+
+\subsection{\texorpdfstring{Huber cutoff \(\delta\)}{Huber cutoff delta}}
+
+\textbf{Intuition.} \(\delta\) is the residual size at which a sample stops being treated as ordinary least-squares data. Beyond \(\delta\), the upward pull of that sample is capped at \(\delta\), independent of how tall the residual is.
+
+\textbf{Calculation.} Use the \(95\%\) Gaussian-efficiency constant,
+\begin{equation}\label{eq:checkdelta}
+  \delta \;=\; 1.345\,\hat\sigma.
+\end{equation}
+
+\subsection{\texorpdfstring{Tukey biweight cutoff \(c\)}{Tukey biweight cutoff c}}
+
+\textbf{Intuition.} \(c\) is the residual size at which Tukey's biweight sets a sample weight to exact zero. The finish is applied only after the Huber warm start, so that the residuals it sees are already the residuals of a convex robust fit.
+
+\textbf{Calculation.} Use the matching \(95\%\) constant,
+\begin{equation}\label{eq:checkc}
+  c \;=\; 4.685\,\hat\sigma.
+\end{equation}
+Always warm-start Tukey's biweight from the converged Huber fit.
+
+\subsection{\texorpdfstring{Cutoff wavelength \(L_c\)}{Cutoff wavelength Lc}}
+
+\textbf{Intuition.} \(L_c\) is the shortest wavelength the background is allowed to preserve. Variations shorter than \(L_c\) are suppressed from the background and left in the residual. Variations longer than \(L_c\) are treated as background and followed.
+
+\textbf{Calculation.} Choose \(L_c\) shorter than the tightest real bend of the background, and longer than the anomalies that must remain in the residual. For a flat-top anomaly of width \(W\), keep
+\begin{equation}\label{eq:checklc}
+  L_c \;\gtrsim\; 2W \text{ to } 3W,
+\end{equation}
+as in \eqref{eq:plateaurule}. If a data-driven check is wanted, Morozov's discrepancy rule chooses the smallest \(\lambda\) whose Huber inlier residual RMS reaches \(\hat\sigma\), and robust GCV scores the weighted smoother after the Huber weights have been frozen. Ordinary GCV on the raw contaminated record is unsafe, because it shrinks \(\lambda\) in order to fit the anomalies.
+
+\subsection{\texorpdfstring{Raw Whittaker stiffness \(\lambda\)}{Raw Whittaker stiffness lambda}}
+
+\textbf{Intuition.} \(\lambda\) is the exchange rate between staying close to the data and keeping the background unbent. Larger \(\lambda\) means a stiffer rod and a longer cutoff wavelength.
+
+\textbf{Calculation.} Once \(L_c\) is chosen,
+\begin{equation}\label{eq:checklam}
+  \lambda \;\approx\; \Bigl(\frac{L_c}{2\pi}\Bigr)^4.
+\end{equation}
+In \texttt{float64} this raw system is safe at every \(L_c\) used in these notes. In \texttt{float32}, switch to P-splines before the raw condition number reaches the single-precision ceiling. On the length-\(\val{PsN}\) record that ceiling is already crossed at \(L_c=\val{PsLcOneEighty}\), where \(\kappa(I+\lambda D_2^T D_2)=\val{PsKappaOneEighty}\). The first raw \texttt{float32} failure on the scan is \(L_c=\val{PsLcFail}\), and the data term is swallowed once \(6\lambda\) exceeds \(2^{24}\), at \(L_c=\val{PsLcSwallow}\).
+
+\subsection{\texorpdfstring{P-spline knot spacing \(h\) and knot count \(K\)}{P-spline knot spacing h and knot count K}}
+
+\textbf{Intuition.} \(h\) is the spacing, in samples, of the coarse B-spline grid. A smaller \(h\) lets the background follow tighter bends. A larger \(h\) makes the \(K\times K\) system better conditioned. \(K\) is the number of knot coefficients, much smaller than the number of samples \(N\).
+
+\textbf{Calculation.} Set the knot spacing near one tenth of the cutoff,
+\begin{equation}\label{eq:checkh}
+  h \;\approx\; \frac{L_c}{10},
+\end{equation}
+and keep it inside the band from about \(L_c/12\) to \(L_c/8\). That spacing is fine enough for the spline to resolve real background bends of wavelength \(L_c\), and coarse enough for the factor \(h^4\) to drop the condition number safely into \texttt{float32}. With cubic degree \(p=3\), and with the knot grid extended by \(p\) intervals past each end of the record,
+\begin{equation}\label{eq:checkK}
+  K \;\approx\; \frac{N}{h} + p.
+\end{equation}
+
+\subsection{\texorpdfstring{P-spline penalty \(\lambda_{\mathrm{knot}}\)}{P-spline penalty lambda-knot}}
+
+\textbf{Intuition.} \(\lambda_{\mathrm{knot}}\) is the Whittaker stiffness measured on the knot coefficients. It is the knot-space counterpart of \(\lambda\), chosen so that the coarse grid has the same physical cutoff \(L_c\) as the raw smoother.
+
+\textbf{Calculation.} Use the scaling derived in \eqref{eq:lamknot}. With \(\lambda_{\mathrm{raw}}=(L_c/2\pi)^4\),
+\begin{equation}\label{eq:checklamknot}
+  \lambda_{\mathrm{knot}}
+  \;=\;
+  \frac{\lambda_{\mathrm{raw}}}{h^3}.
+\end{equation}
+The scripts set this value exactly. The factor is \(h^3\), not \(h^4\): the data diagonal of the P-spline system scales like \(h\), and the knot curvature is larger than the sample curvature by \(h^4\), so matching \(\lambda_{\mathrm{raw}}/h^4\) against a data scale of \(h\) leaves \(\lambda_{\mathrm{knot}}=\lambda_{\mathrm{raw}}/h^3\).
+
+\subsection{IRLS iterations and the detection cutoff}
+
+\textbf{Intuition.} The iteration count controls how completely the robust weights settle. The detection cutoff controls how large a residual score must be before a stretch is flagged. Huber is run first because it is convex. Tukey is run second, from that warm start, because it can drive outlier weights to zero.
+
+\textbf{Calculation.} Start from the ordinary Whittaker fit and run Huber IRLS until the largest sample movement falls below a tolerance scaled to the noise floor. The stopping measure is the infinity norm
+\begin{equation}\label{eq:checkstop}
+  \|b^{\mathrm{new}}-b\|_\infty
+  \;=\;
+  \max_n \bigl|b^{\mathrm{new}}_n-b_n\bigr|.
+\end{equation}
+The iteration stops when the single biggest-moving sample has stopped moving. An \(\ell_2\) average would dilute a local movement under an anomaly across the whole record. Use a tolerance between \(10^{-3}\hat\sigma\) and \(10^{-4}\hat\sigma\), for example \(10^{-4}\hat\sigma\). That threshold sits well below one noise standard deviation, so the residual \(z\)-scores have already settled, and it remains safely above \texttt{float32} rounding noise. A bare threshold such as \(10^{-8}\) depends on the units of the signal and is unreachable in \texttt{float32}. Then run the Tukey finish from the Huber solution with the same stopping rule. On the records of this chapter, Huber typically takes on the order of \(5\) to \(15\) solves and the Tukey finish takes a handful more. Always warm-start Tukey from Huber.
+
+For detection, form \(r=x-b\). A pointwise spike is flagged when \(|r_n|/\hat\sigma\) exceeds \(3\) or \(4\). A bump or an oscillation is scored by the multi-scale window energy \(E(n,L)\) of \eqref{eq:energy}, with a working cut
+\begin{equation}\label{eq:checknlp}
+  -\log_{10} p \;>\; 4.
+\end{equation}
+The scan tests many overlapping windows, so this single-window cut is a working default. When \(M\) windows are scored, a Bonferroni adjustment replaces the cut by \(p<10^{-4}/M\), equivalently \(-\log_{10} p > 4+\log_{10} M\). Overlapping windows that clear the cut are merged by taking the union of their sample ranges.
+
+\begin{table}[ht]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llp{8.6cm}@{}}
+\toprule
+Parameter & Order & Calculation \\
+\midrule
+\(\hat\sigma\) & 1 & \(\median(|\Delta x|)/(0.6745\sqrt{2})\) \\
+\(\delta\) & 2 & \(1.345\,\hat\sigma\) \\
+\(c\) & 3 & \(4.685\,\hat\sigma\), used after the Huber warm start \\
+\(L_c\) & 4 & shorter than the tightest background bend; \(\gtrsim 2W\) to \(3W\) \\
+\(\lambda\) & 5 & \((L_c/2\pi)^4\); in \texttt{float32}, switch to P-splines near \(L_c=\val{PsLcOneEighty}\) \\
+\(h\), \(K\) & 6 & \(h\approx L_c/10\); \(K\approx N/h+p\) with \(p=3\) \\
+\(\lambda_{\mathrm{knot}}\) & 7 & \(\lambda_{\mathrm{raw}}/h^3\), with \(\lambda_{\mathrm{raw}}=(L_c/2\pi)^4\) \\
+iterations, cutoff & 8 & stop when \(\max_n|b^{\mathrm{new}}_n-b_n|<10^{-4}\hat\sigma\); Huber, then Tukey; \(|r_n|/\hat\sigma>3\) or \(4\), or \(-\log_{10}p>4\) \\
+\bottomrule
+\end{tabular}
+\caption{Parameter-setting checklist, in the order the values are chosen. The intuition for each row is in the subsections above. The P-spline rows are used when the solve runs in \texttt{float32}, or whenever a coarse knot grid is preferred.}
+\label{tab:checklist}
+\end{table}
+
 \section{Pseudocode and references}\label{sec:pseudo}
 
 \subsection{The full pipeline}
@@ -1053,7 +1283,7 @@ At \(L_c=\val{PsLcNinety}\) the raw system is still factorable in \texttt{float3
   \item Smoothing parameter: \(\lambda \leftarrow (L_c/2\pi)^4\) (or Morozov / robust GCV).
   \item Build the pentadiagonal bands of \(K=D_2^T D_2\).
   \item Ordinary start: solve \((I+\lambda K)b=x\) by banded Cholesky.
-  \item Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty\) is below tolerance:
+  \item Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty=\max_n|b^{\mathrm{new}}_n-b_n|\) falls below \(10^{-4}\hat\sigma\):
     \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
       \item \(r\leftarrow x-b\);
       \item \(w_n\leftarrow\min(1,\delta/|r_n|)\), with \(w_n=1\) if \(r_n=0\);
@@ -1071,7 +1301,7 @@ At \(L_c=\val{PsLcNinety}\) the raw system is still factorable in \texttt{float3
 
 The banded solve is the one described in \cref{sec:loss}: form \(A=\diag(w)+\lambda K\), factor \(A=LL^T\) with a three-band lower factor, then forward- and back-substitute. Each solve is \(O(N)\). The prefix-sum scan never rebuilds a window sum from scratch.
 
-When the solve must run in \texttt{float32}, or when \(L_c\) is large enough that \(\kappa(I+\lambda D_2^T D_2)\) approaches \(1/\epsilon_{\mathrm{mach}}\), replace steps 5--8 by the P-spline algorithm of \cref{sec:pspline}: build \(B\), set \(\lambda_{\mathrm{knot}}=\lambda/h^3\), and solve the \(K\times K\) heptadiagonal system. When a flat-top defect of width \(W\) must remain in the residual, choose \(L_c\gtrsim 2W\) to \(3W\) as in \cref{sec:plateau}.
+When the solve must run in \texttt{float32}, or when \(L_c\) is large enough that \(\kappa(I+\lambda D_2^T D_2)\) approaches \(1/\epsilon_{\mathrm{mach}}\), replace steps 5--8 by the P-spline algorithm of \cref{sec:pspline}: build \(B\), set \(\lambda_{\mathrm{knot}}=\lambda/h^3\), and solve the \(K\times K\) heptadiagonal system. When a flat-top defect of width \(W\) must remain in the residual, choose \(L_c\gtrsim 2W\) to \(3W\) as in \cref{sec:plateau}. At a fixed wide width, a taller plateau is easier for a Huber-then-Tukey fit to reject, because Huber's bow saturates while the leftover residual grows with height, as in \cref{sec:plateauheight}.
 
 \subsection{Where to read more}
 
