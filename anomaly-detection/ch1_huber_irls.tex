@@ -37,9 +37,9 @@ The MAD estimator of \cref{sec:params} looks at first differences of \(x\). A ha
 
 The starting point is penalised least squares, the Whittaker smoother:
 \begin{equation}\label{eq:whittaker}
-  J(b) \;=\; \sum_{n=0}^{N-1}(x_n-b_n)^2 \;+\; \lambda\,\|D_2 b\|_2^2.
+  J(b) \;=\; \tfrac12\sum_{n=0}^{N-1}(x_n-b_n)^2 \;+\; \tfrac\lambda2\,\|D_2 b\|_2^2.
 \end{equation}
-The first sum is \emph{data fidelity}: it asks \(b\) to stay close to the observations. The second term is a \emph{bendiness} penalty: it asks \(b\) to have small second differences. The scalar \(\lambda>0\) sets the exchange rate between the two. The unknown is the whole vector \(b\in\R^N\).
+The first sum is \emph{data fidelity}: it asks \(b\) to stay close to the observations. The second term is a \emph{bendiness} penalty: it asks \(b\) to have small second differences. The scalar \(\lambda>0\) sets the exchange rate between the two. The unknown is the whole vector \(b\in\R^N\). The factors of \(\tfrac12\) are a bookkeeping convention, explained in the remark after the Huber objective; they leave the minimiser \(b\) unchanged and make \(\lambda\) mean the same thing in every objective of this chapter.
 
 The second-difference matrix \(D_2\) is the \((N-2)\times N\) matrix whose action is
 \begin{equation}\label{eq:D2action}
@@ -74,34 +74,34 @@ Now compare with a first-difference penalty \(\|D_1 b\|_2^2\), where \((D_1 b)_n
 so \(\|D_1 b\|_2^2=(N-1)\beta^2\). A slope is penalised. The minimiser of a first-difference smoother is biased toward a \emph{flat} constant, and a genuine linear drift in the background is treated as something to be removed. For background estimation on a wandering baseline, \(D_2\) is the operator that matches the modelling assumption.
 
 \begin{intuition}[two competing forces]
-Imagine \(b\) as a flexible rod. Data fidelity is a set of springs tying each sample of the rod to the corresponding observation \(x_n\). The penalty \(\lambda\|D_2 b\|_2^2\) is the bending stiffness of the rod. Small \(\lambda\): weak rod, the fit follows every wiggle of \(x\). Large \(\lambda\): stiff rod, the fit ignores wiggles and also ignores genuine curvature. The straight-line calculation says the rod is happy to tilt; it only resists being bent.
+Imagine \(b\) as a flexible rod. Data fidelity is a set of springs tying each sample of the rod to the corresponding observation \(x_n\). The penalty \(\tfrac\lambda2\|D_2 b\|_2^2\) is the bending stiffness of the rod. Small \(\lambda\): weak rod, the fit follows every wiggle of \(x\). Large \(\lambda\): stiff rod, the fit ignores wiggles and also ignores genuine curvature. The straight-line calculation says the rod is happy to tilt; it only resists being bent.
 \end{intuition}
 
 \subsection{Normal equations, derived line by line}
 
 Write \eqref{eq:whittaker} in matrix form:
 \begin{equation}
-  J(b) = (x-b)^T(x-b) + \lambda\, b^T D_2^T D_2\, b.
+  J(b) = \tfrac12(x-b)^T(x-b) + \tfrac\lambda2\, b^T D_2^T D_2\, b.
 \end{equation}
 Expand the quadratic:
 \begin{align}
   J(b)
-  &= x^T x - 2x^T b + b^T b + \lambda\, b^T K b,
+  &= \tfrac12 x^T x - x^T b + \tfrac12 b^T b + \tfrac\lambda2\, b^T K b,
   \cmt{\(K:=D_2^T D_2\)}\\
-  &= x^T x - 2x^T b + b^T(I+\lambda K)b.
+  &= \tfrac12 x^T x - x^T b + \tfrac12 b^T(I+\lambda K)b.
 \end{align}
-Differentiate with respect to the vector \(b\). The gradient of \(x^T b\) is \(x\), and the gradient of \(b^T A b\) for symmetric \(A\) is \(2Ab\), so
+Differentiate with respect to the vector \(b\). The gradient of \(x^T b\) is \(x\), and the gradient of \(\tfrac12 b^T A b\) for symmetric \(A\) is \(Ab\), so
 \begin{align}
   \nabla_b J(b)
-  &= -2x + 2(I+\lambda K)b.\label{eq:gradJ}
+  &= -x + (I+\lambda K)b.\label{eq:gradJ}
 \end{align}
 Set the gradient to zero:
 \begin{align}
-  -2x + 2(I+\lambda K)b &= 0\notag\\
+  -x + (I+\lambda K)b &= 0\notag\\
   (I+\lambda K)b &= x\notag\\
   \bigl(I + \lambda D_2^T D_2\bigr)b &= x.\label{eq:normal}
 \end{align}
-The Hessian is \(2(I+\lambda K)\). The matrix \(K=D_2^T D_2\) is positive semi-definite, and \(I+\lambda K\) is positive definite for every \(\lambda\ge 0\), so the critical point is the unique global minimiser.
+The Hessian is \(I+\lambda K\). The matrix \(K=D_2^T D_2\) is positive semi-definite, and \(I+\lambda K\) is positive definite for every \(\lambda\ge 0\), so the critical point is the unique global minimiser.
 
 \begin{keyresult}[ordinary Whittaker smoother]
 The unique minimiser of \eqref{eq:whittaker} is the solution of the linear system
@@ -209,7 +209,7 @@ The practical reading of \eqref{eq:Lc} is therefore: choose \(L_c\) longer than 
 
 \subsection{\texorpdfstring{Why \(\ell_2\) data fidelity breaks down on anomalies}{Why ell2 data fidelity breaks down on anomalies}}
 
-The quadratic penalty \((x_n-b_n)^2\) grows without bound, and its derivative \(2(b_n-x_n)\) grows linearly with the residual. A single large observation therefore pulls the fit toward itself with a force proportional to how far away it is. On the length-4 record of \cref{sec:ex1}, a spike of \(+10\) lifts the ordinary Whittaker fit at the spike from the true background value \(3\) to \(\val{ExOneBLTwo}\), a pull of \(\val{ExOnePullL}\). The residual at the spike is then smaller than the spike, and the neighbouring samples are dragged as well, because the bendiness penalty transmits the pull along the rod.
+The quadratic penalty \(\tfrac12(x_n-b_n)^2\) grows without bound, and its derivative \(b_n-x_n\) grows linearly with the residual. A single large observation therefore pulls the fit toward itself with a force proportional to how far away it is. On the length-4 record of \cref{sec:ex1}, a spike of \(+10\) lifts the ordinary Whittaker fit at the spike from the true background value \(3\) to \(\val{ExOneBLTwo}\), a pull of \(\val{ExOnePullL}\). The residual at the spike is then smaller than the spike, and the neighbouring samples are dragged as well, because the bendiness penalty transmits the pull along the rod.
 
 \Cref{fig:compare} shows the same effect on the realistic record: the ordinary \(\ell_2\) fit is visibly lifted into the Gaussian bump (pull \(\val{ExTwoBumpPullL}\) at the bump centre). Once the background estimate has absorbed part of the anomaly, the residual understates it, and a threshold on \(r\) becomes less sensitive.
 
@@ -238,13 +238,17 @@ Inside \([-\delta,\delta]\) it is the usual quadratic (scaled by \(\tfrac12\), s
   \;+\;
   \frac\lambda2\,\|D_2 b\|_2^2.
 \end{equation}
-The factor \(\tfrac12\) in front of the penalty is the bookkeeping that makes the quadratic regime of \eqref{eq:Jhuber} identical to half of \eqref{eq:whittaker}: when every residual satisfies \(|x_n-b_n|\le\delta\), one has \(\rho_\delta(r)=\tfrac12 r^2\), so
+The factor \(\tfrac12\) in front of the penalty is the same bookkeeping as in \eqref{eq:whittaker}: when every residual satisfies \(|x_n-b_n|\le\delta\), one has \(\rho_\delta(r)=\tfrac12 r^2\), so
 \[
   J_{\mathrm{Huber}}(b)
   = \tfrac12\sum_n(x_n-b_n)^2 + \tfrac\lambda2\|D_2 b\|_2^2
-  = \tfrac12 J(b),
+  = J(b),
 \]
-and the two objectives have the same minimiser.
+and the two objectives coincide on that quadratic regime. In particular \(\lambda\) has the same meaning in both problems, and the ordinary Whittaker smoother is exactly the Huber smoother with every weight equal to \(1\).
+
+\begin{remark}[the \(\tfrac12\) convention]
+The factor \(\tfrac12\) on both the data-fit term and the smoothness term \(\tfrac\lambda2\|D_2 b\|_2^2\) is a deliberate practical convention. Multiplying an entire objective by \(\tfrac12\) leaves \(\argmin J(b)\) unchanged, so the minimiser \(b\) is unaffected. We include the factor solely so that differentiation drops the factor of \(2\): the quadratic regime then has \(\rho'_\delta(r)=r\), and the IRLS weights on that region are the clean values \(w_n=1\). Without the convention, those factors of \(2\) would travel through the solver and the derivation.
+\end{remark}
 
 \subsection{\texorpdfstring{Continuity of \(\rho_\delta\) and of \(\rho_\delta'\) at \(|r|=\delta\)}{Continuity of the Huber loss and its derivative at the threshold}}
 
