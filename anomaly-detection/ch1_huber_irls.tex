@@ -587,6 +587,457 @@ The MAD estimator \eqref{eq:madsigma} returns \(\hat\sigma=\val{ExTwoSigmaHat}\)
 
 The detection scores computed from the Tukey residual are the ones quoted in \cref{sec:detect} and shown in \cref{fig:detect}. All three anomaly types are visible, each at the dyadic scale that matches its duration.
 
+\section{Flat-top plateau anomalies}\label{sec:plateau}
+
+The three shapes of \cref{sec:ex2} --- a spike, a Gaussian bump, and a short oscillation --- all bend. A fourth shape is common in instrumentation and does \emph{not} bend on its interior: a raised plateau with tapered edges. This section treats that shape carefully. Two different objects in these notes share the name Tukey, and they must not be confused.
+
+\subsection{A Tukey window is a signal shape; Tukey's biweight is a loss}
+
+A \emph{Tukey window} (also called a tapered cosine window) is a deterministic pulse. It equals \(1\) on a flat interior, and it falls to \(0\) on each edge by a half-cosine taper. With total width \(W\) and taper fraction \(\alpha\in[0,1]\), the two tapers together occupy a fraction \(\alpha\) of the support, so the flat interior has width \((1-\alpha)W\). The experiment below uses \(\alpha=\val{PlatAlpha}\), so a window of width \(W\) has a flat top of width \(W/2\). Multiplying by a height \(A\) produces the plateau anomaly
+\begin{equation}\label{eq:tukeywindow}
+  a_n \;=\; A\, w^{\mathrm{Tukey}}_W(n-n_0).
+\end{equation}
+On the flat interior one has \(a_n=A\). The second difference of that constant stretch is zero.
+
+\emph{Tukey's biweight} is the robust loss of \cref{sec:huber}: the weight \(w(r)=(1-(r/c)^2)^2\) for \(|r|<c\), and \(w(r)=0\) otherwise. It is a function of a residual. It is not a window, and it is not a model of the anomaly shape. In the rest of this section, ``Tukey window'' always means the flat-top pulse, and ``Tukey's biweight'' or ``the Tukey finish'' always means the robust loss.
+
+\begin{caution}[two Tukeys]
+A Tukey-window anomaly can fool Tukey's biweight. The window is the defect. The biweight is the tool. If the Huber fit has already climbed onto the plateau, the biweight sees a small residual and treats the plateau samples as inliers.
+\end{caution}
+
+\subsection{Energy balance on the flat interior}
+
+Suppose the smoother tries to follow a plateau of height \(A\) and width \(W\). On the raised interior the candidate background is itself nearly constant, so \(D_2 b=0\) there: the flat top pays \emph{no} curvature penalty. The only bendiness cost is at the two tapered edges, where the fit must climb by \(A\) and later descend by \(A\).
+
+A second difference is a discrete second derivative. Climbing a height \(A\) over an edge of width comparable to \(W\) produces second differences of size \(\sim A/W^2\). Squaring and summing over the \(O(W)\) samples of the two edges gives
+\begin{equation}\label{eq:plateaubend}
+  \|D_2 b\|_2^2 \;\sim\; \frac{A^2}{W^3},
+  \qquad
+  \tfrac\lambda2\|D_2 b\|_2^2 \;\sim\; \frac{\lambda A^2}{W^3}.
+\end{equation}
+The bendiness cost of absorbing the plateau therefore falls quickly as the plateau gets wider. The numerical prefactor depends on the taper, and \eqref{eq:plateaubend} is a scaling, not an identity. The scaling is the part that matters: doubling \(W\) cuts the edge-bending cost by about eight.
+
+The data-fit cost of \emph{refusing} the plateau is the accumulated pull of the \(W\) raised samples.
+\begin{itemize}
+  \item Ordinary \(\ell_2\). Each plateau sample contributes about \(\tfrac12 A^2\) if the fit stays on the true background, so the total data cost is \(\sim W A^2\). That cost grows linearly with \(W\), while the bending cost falls as \(W^{-3}\). A wide plateau is therefore irresistible to the ordinary smoother.
+  \item Huber. Once the residual exceeds \(\delta\), the influence is capped at \(\delta\). The data cost of leaving a residual of height \(A>\delta\) on \(W\) samples is \(\sim \delta W A\), or \(\sim \delta W\) per unit height. The pull is bounded, and it still grows with \(W\).
+  \item Tukey's biweight. If the residual on the plateau satisfies \(|r|\ge c\), every plateau weight is exactly zero and the data cost of ignoring the plateau is \(0\). The biweight can refuse a plateau only while the current residual is still large.
+\end{itemize}
+
+\begin{intuition}[a table that costs nothing to keep flat]
+A spike is expensive to follow because following it requires a sharp bend. A plateau is cheap to follow: once the rod has climbed the left taper, the flat top is a straight line, and a straight line pays no \(D_2\) penalty. The only question is whether the accumulated data pull of the raised samples is large enough to pay for the two edge bends.
+\end{intuition}
+
+For the chapter defaults \(L_c=\val{PlatLc}\), \(\lambda=\val{PlatLam}\) and height \(A=\val{PlatHeight}\), the scaling \(\lambda A^2/W^3\) evaluates to \(\val{PlatBendNarrow}\) at \(W=\val{PlatWNarrow}\), to \(\val{PlatBendMid}\) at \(W=\val{PlatWMid}\), and to \(\val{PlatBendWide}\) at \(W=\val{PlatWWide}\). The matching Huber data-cost scales \(\delta W\) are \(\val{PlatHuberEnergyNarrow}\), \(\val{PlatHuberEnergyMid}\) and \(\val{PlatHuberEnergyWide}\). The bending scale drops by two orders of magnitude between the narrow and the wide plateau, while the Huber pull grows with \(W\).
+
+\subsection{\texorpdfstring{Narrow plateau: \(W\ll L_c\)}{Narrow plateau: W much smaller than Lc}}
+
+When the plateau is much narrower than the smoothing wavelength, climbing up and back down inside a window of length \(L_c\) is a sharp bend. The edge cost \(\lambda A^2/W^3\) stays large. Huber's capped pull \(\delta W\) is not enough to pay for that bend, so the fit bridges underneath the plateau with only a mild upward bow. The residual on the flat top then remains comparable to \(A\).
+
+If that residual still exceeds the biweight cutoff \(c\), the Tukey finish sets the plateau weights to zero. With those samples ignored, the remaining data are the background plus noise, and the smoother recovers the true background. The leftover bow is small.
+
+On the worked record of \cref{sec:plateauexp}, the narrow plateau has \(W=\val{PlatWNarrow}\) and \(L_c/W=\val{PlatRatioNarrow}\). Huber lifts the centre by \(\val{PlatPullHNarrow}\). The centre residual after Huber is \(\val{PlatResidHNarrow}\), still near the cutoff \(c=\val{PlatC}\). The Tukey finish drives the interior weights to \(\val{PlatWtTNarrow}\) and reduces the centre pull to \(\val{PlatPullTNarrow}\).
+
+\subsection{\texorpdfstring{Wide plateau: \(W\gtrsim L_c\)}{Wide plateau: W comparable to or larger than Lc}}
+
+When \(W\) is comparable to \(L_c\), the two edge bends are spread over a long stretch. The bending cost \(\lambda A^2/W^3\) becomes small, and the accumulated Huber pull \(\delta W\) wins. The fit climbs onto the plateau and writes the anomaly into the background. The residual on the flat top then falls well below \(c\).
+
+At that point Tukey's biweight cannot undo the damage. The biweight judges samples by the current residual. A residual of size \(0.15\), on a record whose cutoff is \(c\approx\val{PlatC}\), looks like an inlier. The Tukey finish keeps those weights near \(1\) and stays on the absorbed plateau.
+
+On the same record, the wide plateau \(W=\val{PlatWWide}=L_c\) produces a Huber centre pull of \(\val{PlatPullHWide}\) and a Tukey centre pull of \(\val{PlatPullTWide}\). The interior Tukey weight remains \(\val{PlatWtTWide}\). The anomaly has been absorbed, and the residual no longer contains it.
+
+The intermediate width \(W=\val{PlatWMid}=L_c/2\) sits between the two regimes: Huber climbs by \(\val{PlatPullHMid}\), and the Tukey finish pulls the centre back to a leftover of \(\val{PlatPullTMid}\). The recovery is partial.
+
+\subsection{\texorpdfstring{Rule of thumb: \(L_c\gtrsim 2W\) to \(3W\)}{Rule of thumb: Lc at least 2W to 3W}}
+
+A spike is narrower than any reasonable \(L_c\). A plateau is dangerous precisely when its width approaches the smoothing wavelength. The practical rule used here is
+\begin{equation}\label{eq:plateaurule}
+  L_c \;\gtrsim\; 2W \text{ to } 3W
+\end{equation}
+for a flat-top defect of width \(W\). Below that ratio the edge bend is cheap compared with the accumulated robust pull, and even a Huber-then-Tukey fit will absorb the plateau. Above it, Huber bridges underneath and the Tukey finish can finish the job.
+
+The three widths of the experiment sit on either side of that rule: \(L_c/W=\val{PlatRatioNarrow}\) (narrow, recovered), \(L_c/W=\val{PlatRatioMid}\) (borderline, partial), and \(L_c/W=\val{PlatRatioWide}\) (wide, absorbed). If a plateau of width \(W\) must remain visible in the residual, choose \(L_c\) at least \(2W\) and preferably \(3W\), and check that this \(L_c\) is still shorter than the background features the smoother is supposed to follow.
+
+\begin{keyresult}[plateau absorption]
+On a Tukey-window plateau the flat interior pays no \(D_2\) penalty. Huber bridges a narrow plateau and the Tukey finish can then ignore it. Once \(W\gtrsim L_c\), Huber climbs onto the plateau, the residual drops below \(c\), and Tukey's biweight treats the absorbed samples as inliers. Keep \(L_c\gtrsim 2W\) to \(3W\) if the plateau must stay in the residual.
+\end{keyresult}
+
+\subsection{Worked experiment: three plateau widths}\label{sec:plateauexp}
+
+The record has the same length \(N=\val{PlatN}\), the same background family, and the same noise scale as \cref{sec:ex2}. The three original anomalies are replaced by a single Tukey-window plateau of height \(A=\val{PlatHeight}\), taper fraction \(\alpha=\val{PlatAlpha}\), centred at \(n=\val{PlatCentre}\). The cutoff is the chapter default \(L_c=\val{PlatLc}\). On the narrow-plateau record the MAD estimator returns \(\hat\sigma=\val{PlatSigmaHat}\), so \(\delta=\val{PlatDelta}\) and \(c=\val{PlatC}\).
+
+\Cref{fig:plateau} shows the three widths. The shaded band is the support of the Tukey window.
+\begin{itemize}
+  \item \(W=\val{PlatWNarrow}\). Ordinary \(\ell_2\) bows upward by \(\val{PlatPullLNarrow}\) at the centre. Huber reduces that bow to \(\val{PlatPullHNarrow}\). The Tukey finish returns the centre pull to \(\val{PlatPullTNarrow}\): the fit bridges underneath, and the plateau remains in the residual.
+  \item \(W=\val{PlatWMid}\). Huber climbs by \(\val{PlatPullHMid}\). Tukey reduces the centre pull to \(\val{PlatPullTMid}\), a partial recovery.
+  \item \(W=\val{PlatWWide}\). All three smoothers ride the plateau. The Tukey centre pull is \(\val{PlatPullTWide}\), essentially the full height \(A\).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_plateau.pdf}
+\caption{Tukey-window plateau anomalies of height \(A=\val{PlatHeight}\) at three widths, with \(L_c=\val{PlatLc}\). Top: \(W=\val{PlatWNarrow}\ll L_c\); Huber bows only mildly and the Tukey finish recovers the background. Middle: \(W=\val{PlatWMid}\approx L_c/2\); Huber climbs and Tukey recovers only in part. Bottom: \(W=\val{PlatWWide}\approx L_c\); every smoother absorbs the plateau. The shaded band is the window support. A Tukey window is the flat-top pulse; Tukey's biweight is the robust finish.}
+\label{fig:plateau}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex4_pulls.tex}
+\caption{Centre pull \(b_n-b_n^\star\) and centre residual on the three plateau records. A pull near \(A=\val{PlatHeight}\) means the plateau has been absorbed into the background.}
+\label{tab:plateau}
+\end{table}
+
+\section{P-splines, and why coarse fitting rescues \texttt{float32} solvers}\label{sec:pspline}
+
+The Whittaker smoother of the previous sections is solved in IEEE-754 double precision by the accompanying scripts. Embedded detectors, GPU kernels, and many production pipelines work in single precision. This section explains why the raw sample-by-sample system \(I+\lambda D_2^T D_2\) becomes unsafe in \texttt{float32} as soon as \(L_c\) reaches a few hundred samples, and why an Eilers--Marx P-spline --- a coarse B-spline grid with a Whittaker penalty on the knot coefficients --- restores a well-conditioned banded solve.
+
+\subsection{\texorpdfstring{Why raw Whittaker fails in \texttt{float32}: the power-of-4 trap}{Why raw Whittaker fails in float32: the power-of-4 trap}}
+
+The cutoff rule \eqref{eq:Lc} says
+\begin{equation}
+  \lambda \;\approx\; \Bigl(\frac{L_c}{2\pi}\Bigr)^4.
+\end{equation}
+The fourth power is harmless in exact arithmetic. It is the origin of the conditioning problem, because the system matrix is \(A=I+\lambda D_2^T D_2\) and \(\lambda\) itself grows like \(L_c^4\).
+
+\subsection{\texorpdfstring{Eigenvalues of \(D_2^T D_2\)}{Eigenvalues of D2 transpose D2}}
+
+Write \(K=D_2^T D_2\). The matrix \(K\) is symmetric and positive semi-definite. Its smallest eigenvalue is exactly \(0\), for two independent reasons already used in \cref{sec:loss}: a constant vector and a linear ramp both have vanishing second differences, so
+\begin{equation}
+  D_2 \mathbf 1 = 0, \qquad D_2 (n\mapsto n) = 0.
+\end{equation}
+Hence \(K\mathbf 1=0\) and \(K\) annihilates every straight line. On a record of length \(N=\val{PsN}\) the two smallest computed eigenvalues are at the rounding level \(\val{PsEminK}\).
+
+The largest eigenvalue is read off from the alternating Nyquist vector
+\begin{equation}
+  v \;=\; \bigl(+1,\,-1,\,+1,\,-1,\,\dots\bigr).
+\end{equation}
+The second-difference stencil \([1,-2,1]\) applied to \(v\) produces
+\begin{equation}
+  (D_2 v)_n \;=\; (\pm 1) - 2(\mp 1) + (\pm 1) \;=\; \pm 4,
+\end{equation}
+so every interior entry of \(D_2 v\) has absolute value \(\val{PsDtwoNyquist}\). Therefore
+\begin{equation}
+  \frac{\|D_2 v\|_2^2}{\|v\|_2^2}
+  \;=\;
+  \frac{v^T K v}{v^T v}
+  \;\approx\; 16.
+\end{equation}
+The Rayleigh quotient is not exactly \(16\) on a finite record, because the first and last rows of \(D_2\) are missing the samples that would hang off the ends. On \(N=\val{PsN}\) the computed quotient is \(\val{PsNyquistRayleigh}\), and the largest eigenvalue of \(K\) is \(\val{PsEmaxK}\). As \(N\to\infty\) both numbers approach \(16\). No other oscillation is rougher than Nyquist, so \(\lambda_{\max}(K)\le 16\), with equality in the long-record limit.
+
+\subsection{\texorpdfstring{Condition number of \(A=I+\lambda D_2^T D_2\)}{Condition number of A = I + lambda D2 transpose D2}}
+
+The eigenvalues of \(A=I+\lambda K\) are \(1+\lambda\mu_j\), where \(\mu_j\) are the eigenvalues of \(K\). The smallest is \(1+\lambda\cdot 0=1\). The largest approaches \(1+16\lambda\). Therefore
+\begin{equation}\label{eq:kapparaw}
+  \kappa(A)
+  \;=\;
+  \frac{\lambda_{\max}(A)}{\lambda_{\min}(A)}
+  \;\approx\;
+  1+16\lambda
+  \;\approx\;
+  16\Bigl(\frac{L_c}{2\pi}\Bigr)^4,
+\end{equation}
+where the last step uses \(\lambda\approx(L_c/2\pi)^4\) and drops the additive \(1\), which is negligible once \(\lambda\) is large. The computed condition numbers on the length-\(\val{PsN}\) record are \(\val{PsKappaNinety}\) at \(L_c=\val{PsLcNinety}\), \(\val{PsKappaOneEighty}\) at \(L_c=\val{PsLcOneEighty}\), and \(\val{PsKappaFiveHundred}\) at \(L_c=\val{PsLcFiveHundred}\).
+
+\subsection{\texttt{float32} precision, and the numbers that hit the ceiling}
+
+IEEE-754 \texttt{float32} stores a sign, an 8-bit exponent, and a 23-bit fraction. With the implicit leading bit the significand has 24 bits, so the machine epsilon is
+\begin{equation}
+  \epsilon_{\mathrm{mach}}
+  \;=\;
+  2^{-23}
+  \;=\;
+  \val{PsEpsMach}
+\end{equation}
+(about seven decimal digits). A condition number near \(1/\epsilon_{\mathrm{mach}}=\val{PsInvEps}\) means that a relative perturbation of size \(\epsilon_{\mathrm{mach}}\) in the matrix can produce an \(O(1)\) relative change in the solution. Past that ceiling, a \texttt{float32} solve has no digits left to spare.
+
+Plug in the cutoff rule.
+\begin{itemize}
+  \item At \(L_c=\val{PsLcOneEighty}\), \(\lambda=\val{PsLamOneEighty}\) and \(16\lambda=\val{PsSixteenLamOneEighty}\). Already \(\kappa(A)=\val{PsKappaOneEighty}\) sits above the \texttt{float32} ceiling \(\val{PsInvEps}\).
+  \item At \(L_c=\val{PsLcFiveHundred}\), \(\lambda=\val{PsLamFiveHundred}\) and \(\kappa(A)=\val{PsKappaFiveHundred}\).
+\end{itemize}
+
+\subsection{\texorpdfstring{What the matrix \(W+\lambda D_2^T D_2\) looks like in \texttt{float32}}{What the matrix W + lambda D2 transpose D2 looks like in float32}}
+
+The interior diagonal of \(K\) is \(6\), so the penalty contributes \(6\lambda\) to each interior diagonal entry of \(W+\lambda K\). A data weight \(w_n\approx 1\) is then added to that diagonal.
+
+At \(L_c=\val{PsLcFiveHundred}\) one has \(6\lambda=\val{PsSixLamFiveHundred}\). In \texttt{float32},
+\begin{equation}
+  \mathtt{float32}(\val{PsFthirtyTwoSixFiveHundred}+1)
+  \;=\;
+  \mathtt{float32}(\val{PsFthirtyTwoSixFiveHundred}).
+\end{equation}
+The unit of least precision at that magnitude is \(16\), so adding \(w_n=1\) does not change the stored diagonal at all. The data term has been rounded to zero. The same swallow first occurs at \(L_c=\val{PsLcSwallow}\), where \(6\lambda\) reaches \(2^{24}=\val{PsTwoTwentyFour}\) and the \texttt{float32} ulp becomes \(2\).
+
+Once the data weights have disappeared from the diagonal, two failures follow. The assembled matrix is the penalty alone, which is singular on the two-dimensional kernel of \(D_2\). And even before exact singularity, the Cholesky pivots are computed from differences of huge, already-rounded diagonal entries: they lose every significant digit, and a rounded pivot can drop to zero or below. The banded factorisation then stops with a non-positive pivot, which is the solver failure reported by the experiment of \cref{sec:pspexp}.
+
+\begin{caution}[\texttt{float32} and large \(L_c\)]
+The ordinary Whittaker system is safe in \texttt{float64} at every \(L_c\) used in these notes. In \texttt{float32} the same system loses the data term once \(6\lambda\) exceeds \(2^{24}\). Raising \(L_c\) without changing the discretisation is not a free parameter choice.
+\end{caution}
+
+\subsection{B-splines from scratch}
+
+A B-spline basis is a row of smooth, overlapping, bell-shaped bumps
+\[
+  B_1(t),\; B_2(t),\; \dots,\; B_K(t)
+\]
+placed on a uniform grid of knots spaced every \(h\) samples. The background is no longer stored as \(N\) sample values. It is stored as \(K\) knot coefficients, with \(K\ll N\) when \(h>1\).
+
+\subsection{Local support, non-negativity, and partition of unity}
+
+A B-spline of degree \(p\) is a piecewise polynomial of degree \(p\), with \(p-1\) continuous derivatives at the knots. Three properties do all the work below.
+
+\begin{itemize}
+  \item \textbf{Local support.} A degree-\(p\) B-spline is nonzero on only \(p+1\) knot intervals. At any sample \(t=n\), at most \(p+1\) basis functions are nonzero. For the cubic case \(p=\val{PsDegree}\) used here, at most four neighbouring bumps contribute to any one sample.
+  \item \textbf{Non-negativity.} Every \(B_j(t)\) is \(\ge 0\).
+  \item \textbf{Partition of unity.} On the covered domain,
+    \begin{equation}\label{eq:partition}
+      \sum_{j=1}^K B_j(t) \;=\; 1.
+    \end{equation}
+    A constant background is represented by equal coefficients, and the bumps blend without gaps or overshoot of the constant.
+\end{itemize}
+
+\subsection{The Cox--de Boor recursion}
+
+The basis is defined recursively. Degree \(0\) is the indicator of one knot interval:
+\begin{equation}
+  B_{j,0}(t)
+  \;=\;
+  \begin{cases}
+    1, & t_j\le t < t_{j+1},\\
+    0, & \text{otherwise}.
+  \end{cases}
+\end{equation}
+Degree \(p\) is the convex combination
+\begin{equation}\label{eq:cox}
+  B_{j,p}(t)
+  \;=\;
+  \frac{t-t_j}{t_{j+p}-t_j}\, B_{j,p-1}(t)
+  \;+\;
+  \frac{t_{j+p+1}-t}{t_{j+p+1}-t_{j+1}}\, B_{j+1,p-1}(t),
+\end{equation}
+with the convention that a term is omitted when its denominator vanishes. Each step raises the degree by one and widens the support by one knot interval.
+
+\begin{example}[Cox--de Boor at one sample]
+Take knots spaced by \(h=\val{PsSmallH}\), and evaluate at \(t=\val{PsCoxT}\). That sample lies in the knot interval \([4,8)\), so the only nonzero degree-0 value is \(B_{4,0}(\val{PsCoxT})=\val{PsCoxDzero}\). One application of \eqref{eq:cox} produces the two nonzero linear values \(\val{PsCoxDoneA}\) and \(\val{PsCoxDoneB}\). A second application produces the three quadratic values \(\val{PsCoxDtwoA}\), \(\val{PsCoxDtwoB}\) and \(\val{PsCoxDtwoC}\). A third application produces the four cubic values
+\[
+  \val{PsCoxB1},\;
+  \val{PsCoxB2},\;
+  \val{PsCoxB3},\;
+  \val{PsCoxB4},
+\]
+and every other cubic basis function is zero at this sample. The four numbers sum to \(1\), which is \eqref{eq:partition} at this \(t\).
+\end{example}
+
+\subsection{\texorpdfstring{Seeing the design matrix \(B\)}{Seeing the design matrix B}}
+
+Evaluate every basis function at every sample and collect the values into the design matrix \(B\in\R^{N\times K}\), with \(B_{nj}=B_j(n)\). For a tiny record of \(N=\val{PsSmallN}\) samples, knot spacing \(h=\val{PsSmallH}\) and cubic degree, the knots are
+\[
+  \input{generated/ex3_knots.tex}
+\]
+and the design matrix is the \(\val{PsSmallN}\times\val{PsSmallK}\) array
+\begin{equation}
+  B
+  =
+  \input{generated/ex3_Bsmall.tex}
+\end{equation}
+Each row has at most \(\val{PsSmallNnzMax}\) nonzero entries, and every row sums to \(1\) (computed range \(\val{PsSmallRowSumMin}\) to \(\val{PsSmallRowSumMax}\)). The band of nonzeros marches to the right as the sample index increases: that is local support, written as a matrix.
+
+\subsection{\texorpdfstring{The background as \(b=B\theta\)}{The background as b = B theta}}
+
+With the design matrix in hand, the background curve is
+\begin{equation}\label{eq:bBtheta}
+  b \;=\; B\theta, \qquad \theta\in\R^K.
+\end{equation}
+The unknown is the short vector \(\theta\) of knot coefficients, not the long vector \(b\) of sample values. Changing one coefficient \(\theta_j\) moves only the samples under the bump \(B_j\). On the realistic record with \(h=\val{PsHTwenty}\), one has \(K=\val{PsKTwenty}\) instead of \(N=\val{PsN}\).
+
+\Cref{fig:psplinebasis} shows the overlapping cubic bumps on a grid of spacing \(h=\val{PsHTwenty}\), and the coarse fit \(b=B\theta\) on the realistic record. The anomalies are ignored by the robust P-spline fit derived below.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_pspline_basis.pdf}
+\caption{Top: overlapping cubic B-spline bumps on a uniform grid of knot spacing \(h=\val{PsHTwenty}\). At most four bumps are nonzero at any sample, and the bumps sum to \(1\). Bottom: the coarse background \(b=B\theta\) fitted to the realistic record by Huber-then-Tukey P-spline IRLS. The spike, the bump and the oscillation stay out of the background.}
+\label{fig:psplinebasis}
+\end{figure}
+
+\subsection{Eilers and Marx P-splines}
+
+Eilers and Marx (1996) keep a generous number of equally spaced B-splines and restore smoothness by a difference penalty on the coefficients, rather than by hunting for a small set of knot locations. With the chapter's \(\tfrac12\) convention the penalised objective is
+\begin{equation}\label{eq:psplineJ}
+  J(\theta)
+  \;=\;
+  \tfrac12 (x-B\theta)^T W (x-B\theta)
+  \;+\;
+  \tfrac{\lambda_{\mathrm{knot}}}{2}\,\|D_2\theta\|_2^2.
+\end{equation}
+The data term is the same weighted residual as before, now measured against \(B\theta\). The penalty is the same second-difference penalty as before, now applied to the \(K\) knot coefficients: \(D_2\in\R^{(K-2)\times K}\) acts on \(\theta\), not on the \(N\) samples. The scalar \(\lambda_{\mathrm{knot}}\) is the knot-space exchange rate. It is not numerically equal to the sample-space \(\lambda\); the conversion is derived in the next subsection.
+
+When every weight equals \(1\), \eqref{eq:psplineJ} is ordinary P-spline Whittaker smoothing. Huber and Tukey enter only through \(W\), exactly as in the sample-by-sample problem.
+
+\subsection{Normal equations, derived line by line}
+
+Expand the quadratic:
+\begin{align}
+  J(\theta)
+  &= \tfrac12\bigl(x^T W x - 2\theta^T B^T W x + \theta^T B^T W B\,\theta\bigr)
+     + \tfrac{\lambda_{\mathrm{knot}}}{2}\,\theta^T D_2^T D_2\,\theta\notag\\
+  &= \tfrac12 x^T W x - \theta^T B^T W x
+     + \tfrac12 \theta^T\bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta.
+\end{align}
+Differentiate with respect to \(\theta\). The gradient of \(\theta^T B^T W x\) is \(B^T W x\), and the gradient of \(\tfrac12\theta^T A\theta\) for symmetric \(A\) is \(A\theta\), so
+\begin{equation}
+  \nabla_\theta J(\theta)
+  \;=\;
+  -B^T W x + \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta.
+\end{equation}
+Set the gradient to zero:
+\begin{align}
+  -B^T W x + \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta &= 0,\notag\\
+  \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta &= B^T W x.\label{eq:psnormal}
+\end{align}
+The Hessian \(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\) is positive definite as soon as the weighted B-splines span \(\R^K\) on the samples with positive weight, which they do for the grids used here. The critical point is the unique minimiser.
+
+\begin{keyresult}[P-spline normal equations]
+The unique minimiser of \eqref{eq:psplineJ} is the solution of the \(K\times K\) system
+\[
+  \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta = B^T W x,
+\]
+followed by \(b=B\theta\).
+\end{keyresult}
+
+\subsection{\texorpdfstring{Why the system stays banded, and why it is much smaller}{Why the system stays banded, and why it is much smaller}}
+
+The Gram matrix \(B^T W B\) has entries
+\begin{equation}
+  (B^T W B)_{ij} \;=\; \sum_{n=0}^{N-1} w_n B_i(n) B_j(n).
+\end{equation}
+A cubic B-spline \(B_i\) overlaps only the neighbours with \(|i-j|\le 3\). If \(|i-j|>3\), the product \(B_i(n)B_j(n)\) is zero at every sample, so \((B^T W B)_{ij}=0\). For \(p=3\) the matrix \(B^T W B\) therefore has half-bandwidth \(\val{PsHalfBW}\): seven diagonals in total, a heptadiagonal matrix. Adding \(\lambda_{\mathrm{knot}} D_2^T D_2\), which is pentadiagonal, does not increase that bandwidth.
+
+The system is \(K\times K\) rather than \(N\times N\). A banded Cholesky factorisation of half-bandwidth \(p\) costs \(O(K p^2)\) flops. With \(K\sim N/h\) that is \(O(N/h)\) flops, cheaper than the already cheap \(O(N)\) sample-by-sample solve. On the realistic record with \(h=\val{PsHTwenty}\), the solve is \(35\times 35\) rather than \(640\times 640\). The design matrix \(B\) itself is sparse, with only \(p+1=4\) nonzeros per row, so forming \(B^T W B\) costs \(O(N p^2)\) and never builds a dense \(N\times K\) product in a production implementation. The scripts form the small Gram matrix densely, which is harmless at this size, and then extract the seven bands for the Cholesky solve. The banded solve and a dense solve agree to \(\val{PsPsBandErr}\) on the ordinary P-spline fit at \(L_c=\val{PsLcGood}\), \(h=\val{PsHTwenty}\).
+
+\subsection{\texorpdfstring{Why coarse knot spacing \(h\) rescues \texttt{float32} by a factor of \(h^4\)}{Why coarse knot spacing h rescues float32 by a factor of h to the fourth}}
+
+The conditioning rescue is a units argument. The physical cutoff \(L_c\) is measured in samples. The penalty \(D_2\theta\) is measured in knots.
+
+\subsection{\texorpdfstring{The data term scales like \(h\)}{The data term scales like h}}
+
+Each cubic B-spline covers about four knot intervals, hence about \(4h\) samples, and the partition of unity spreads each sample across a few neighbours. The diagonal of \(B^T W B\) is therefore proportional to the number of samples under one bump, hence proportional to \(h\). On the length-\(\val{PsN}\) record the mean interior diagonal is \(\val{PsBtBdiagTen}\) at \(h=\val{PsHTen}\), \(\val{PsBtBdiagTwenty}\) at \(h=\val{PsHTwenty}\), and \(\val{PsBtBdiagForty}\) at \(h=\val{PsHForty}\): roughly half of \(h\) for this cubic basis, and linear in \(h\). The raw Whittaker data diagonal is \(1\).
+
+\subsection{\texorpdfstring{Squared curvature in knot units scales like \(h^4\)}{Squared curvature in knot units scales like h to the fourth}}
+
+A physical wavelength \(L_c\) occupies \(L_c/h\) knots. Second differences of a smooth coefficient sequence scale as the square of the step: in knot units the curvature of \(\theta\) is larger than the sample-space curvature by a factor \(h^2\). Squaring that curvature, \(\|D_2\theta\|_2^2\) scales by \(h^4\) relative to the sample-space penalty of a curve with the same physical shape.
+
+\subsection{\texorpdfstring{Balancing the two terms fixes \(\lambda_{\mathrm{knot}}\)}{Balancing the two terms fixes lambda knot}}
+
+The raw smoother balances a data diagonal of size \(1\) against a penalty of size \(\lambda_{\mathrm{raw}}\approx(L_c/2\pi)^4\). The P-spline balances a data diagonal of size \(\sim h\) against a knot penalty of size \(\lambda_{\mathrm{knot}}\) times a curvature that is larger by \(h^4\). Matching the same physical cutoff therefore requires
+\begin{equation}\label{eq:lamknot}
+  \frac{\lambda_{\mathrm{knot}}}{h}
+  \;\approx\;
+  \Bigl(\frac{L_c}{2\pi h}\Bigr)^4
+  \;=\;
+  \frac{\lambda_{\mathrm{raw}}}{h^4},
+\end{equation}
+and hence
+\begin{equation}
+  \lambda_{\mathrm{knot}}
+  \;\approx\;
+  \frac{\lambda_{\mathrm{raw}}}{h^3}.
+\end{equation}
+The scripts set \(\lambda_{\mathrm{knot}}=\lambda_{\mathrm{raw}}/h^3\) by this rule. On the realistic record at \(L_c=\val{PsLcGood}\) and \(h=\val{PsHTwenty}\), that gives \(\lambda_{\mathrm{knot}}=\val{PsLamKnotTwentyNinety}\). The ordinary P-spline fit has clean-background RMSE \(\val{PsRmsePsNinety}\), against \(\val{PsRmseRawNinety}\) for the raw smoother: the scaling keeps the two smoothers in the same regime.
+
+\subsection{\texorpdfstring{The condition number drops by \(h^4\)}{The condition number drops by h to the fourth}}
+
+The raw condition number is \(\kappa_{\mathrm{raw}}\approx 1+16\lambda_{\mathrm{raw}}\). After the change of units, the P-spline matrix has a data scale \(\sim h\) and a penalty scale smaller by \(h^4\) relative to that data scale, so
+\begin{equation}\label{eq:kappaps}
+  \kappa_{\mathrm{P\text{-}spline}}
+  \;\approx\;
+  \frac{\kappa_{\mathrm{raw}}}{h^4}.
+\end{equation}
+The drop is the fourth power of the knot spacing. That is the same fourth power that created the trap, now running in the opposite direction.
+
+\subsection{\texorpdfstring{Concrete numbers at \(L_c=500\) and \(h=20\)}{Concrete numbers at Lc = 500 and h = 20}}
+
+At \(L_c=\val{PsLcFiveHundred}\) the raw condition number is \(\val{PsKappaRawFiveHundred}\), already far above the \texttt{float32} ceiling. With \(h=\val{PsHTwenty}\) one has \(h^4=\val{PsHfourthTwenty}\), so the scaling estimate \eqref{eq:kappaps} predicts \(\kappa\approx\val{PsKappaEstTwenty}\). The computed P-spline condition number is \(\val{PsKappaPsTwenty}\). Both values sit comfortably below \(10^5\), with several digits of margin against \(\val{PsInvEps}\). The raw \texttt{float32} solve at this \(L_c\) has relative error \(\val{PsRelRawFiveHundred}\) against \texttt{float64}; the \texttt{float32} P-spline solve with \(h=20\) has relative error \(\val{PsRelPsTwentyFiveHundred}\).
+
+The same comparison at the other two spacings: \(h=\val{PsHTen}\) gives computed \(\kappa=\val{PsKappaPsTen}\), and \(h=\val{PsHForty}\) gives \(\kappa=\val{PsKappaPsForty}\).
+
+\subsection{\texorpdfstring{Choosing \(h\)}{Choosing h}}
+
+The knot spacing has to satisfy two inequalities at once.
+\begin{itemize}
+  \item \(h\) must be small enough that the B-spline grid can still represent real background bends. A practical ceiling is \(h\le L_c/8\) to \(L_c/10\). At \(L_c=\val{PsLcFiveHundred}\) that ceiling is about \(\val{PsHmaxFiveHundred}\) samples; at the chapter default \(L_c=\val{PsLcNinety}\) it is about \(\val{PsHmaxNinety}\) samples.
+  \item \(h\) must be large enough that \(\kappa_{\mathrm{P\text{-}spline}}\) stays comfortably below \(10^5\) in \texttt{float32}. The factor \(h^4\) makes this easy: even \(h=10\) already drops the \(L_c=500\) condition number from \(\val{PsKappaRawFiveHundred}\) to \(\val{PsKappaPsTen}\).
+\end{itemize}
+On a record whose background scale is tens to hundreds of samples, \(h=10\) to \(h=20\) is the usual compromise. The experiment below reports all three of \(h=10,20,40\).
+
+\subsection{Huber and Tukey IRLS with P-splines}
+
+Robust IRLS does not change. The residual is still a sample residual,
+\begin{equation}
+  r \;=\; x - B\theta.
+\end{equation}
+Huber or Tukey weights \(w_n\) are computed from those sample residuals, exactly as in \eqref{eq:huberw} and \eqref{eq:tukeyw}. The only change is the linear solve: assemble the \(K\times K\) banded matrix \(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\), and solve \eqref{eq:psnormal} by banded Cholesky. The design matrix \(B\) is fixed for the whole iteration. It is sparse, with only \(p+1\) nonzeros per row, so each reassembly of \(B^T W B\) touches a constant number of neighbours per sample.
+
+On the realistic record, Huber P-spline IRLS with \(h=\val{PsHTwenty}\) and \(L_c=\val{PsLcGood}\) converges in \(\val{PsHuberIters}\) iterations, and the Tukey finish takes \(\val{PsTukeyIters}\) further iterations. The clean-background RMSE is \(\val{PsRmseTukey}\), and the bump pull after Tukey is \(\val{PsBumpPullT}\).
+
+\subsection{Pseudocode: Huber/Tukey P-spline IRLS}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: Huber/Tukey P-spline IRLS}]
+\small
+\textbf{Input:} series \(x_0,\dots,x_{N-1}\); cutoff \(L_c\); knot spacing \(h\); degree \(p=3\).\\
+\textbf{Output:} knot coefficients \(\theta\), background \(b=B\theta\), residual \(r=x-b\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item Build the uniform knots of spacing \(h\), extended by \(p\) intervals past each end of the record.
+  \item Evaluate the cubic design matrix \(B\in\R^{N\times K}\) by Cox--de Boor. Store only the \(p+1\) nonzeros of each row.
+  \item Set \(\lambda_{\mathrm{raw}}\leftarrow(L_c/2\pi)^4\) and \(\lambda_{\mathrm{knot}}\leftarrow\lambda_{\mathrm{raw}}/h^3\).
+  \item Estimate \(\hat\sigma\) from first differences, and set \(\delta\leftarrow 1.345\,\hat\sigma\), \(c\leftarrow 4.685\,\hat\sigma\).
+  \item Ordinary start: solve \((B^T B + \lambda_{\mathrm{knot}} D_2^T D_2)\theta=B^T x\) by banded Cholesky, and set \(b\leftarrow B\theta\).
+  \item Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty\) is below tolerance:
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(r\leftarrow x-B\theta\);
+      \item \(w_n\leftarrow\min(1,\delta/|r_n|)\), with \(w_n=1\) if \(r_n=0\);
+      \item assemble the heptadiagonal matrix \(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\);
+      \item solve \((B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2)\theta^{\mathrm{new}}=B^T W x\) by banded Cholesky;
+      \item \(\theta\leftarrow\theta^{\mathrm{new}}\), \(b\leftarrow B\theta\).
+    \end{itemize}
+  \item Tukey finish, warm-started from the Huber coefficients, same loop with
+    \(w_n\leftarrow(1-(r_n/c)^2)^2\) if \(|r_n|<c\) and \(w_n\leftarrow 0\) otherwise.
+  \item Residual: \(r\leftarrow x-B\theta\).
+\end{enumerate}
+\end{tcolorbox}
+
+Each solve is \(O(K p^2)=O(N/h)\). The weights live on the \(N\) samples; the linear algebra lives on the \(K\) knots.
+
+\subsection{\texorpdfstring{The \texttt{float32} versus \texttt{float64} experiment}{The float32 versus float64 experiment}}\label{sec:pspexp}
+
+The script \texttt{ex3\_pspline.py} solves the ordinary (unweighted) smoother on the realistic record of length \(N=\val{PsN}\), for every integer cutoff \(L_c=20,\dots,600\). Four discretisations are compared: raw Whittaker (\(h=1\)) and P-splines with \(h=10,20,40\). Each system is assembled and solved twice, once in \texttt{float32} and once in \texttt{float64}, by the same banded Cholesky routine. The reported error is the relative \(\ell_2\) discrepancy \(\|b_{32}-b_{64}\|_2/\|b_{64}\|_2\). A raw solve is declared failed when that error exceeds \(\val{PsRelHuge}\), or when a Cholesky pivot is non-positive.
+
+\subsection{Where raw \texttt{float32} fails, and where P-splines do not}
+
+On this scan, the first integer \(L_c\) at which the raw \texttt{float32} relative error exceeds \(\val{PsRelHuge}\) is \(L_c=\val{PsLcFail}\). The error there is \(\val{PsRelRawFail}\). At the chapter default \(L_c=\val{PsLcNinety}\) the raw \texttt{float32} error is already \(\val{PsRelRawNinety}\). At \(L_c=\val{PsLcOneEighty}\) it is \(\val{PsRelRawOneEighty}\). The first non-positive Cholesky pivot appears at \(L_c=\val{PsLcChol}\), close to the swallow threshold \(L_c=\val{PsLcSwallow}\) derived from the \texttt{float32} diagonal. After that point the raw \texttt{float32} solve either fails outright or returns a relative error of order \(1\).
+
+The P-spline solves stay accurate across the same range. At \(L_c=\val{PsLcFail}\) the \(h=20\) \texttt{float32} error is \(\val{PsRelPsTwentyFail}\). At \(L_c=\val{PsLcOneEighty}\) it is \(\val{PsRelPsTwentyOneEighty}\). At \(L_c=\val{PsLcFiveHundred}\) the three P-spline errors are \(\val{PsRelPsTenFiveHundred}\) (\(h=10\)), \(\val{PsRelPsTwentyFiveHundred}\) (\(h=20\)) and \(\val{PsRelPsFortyFiveHundred}\) (\(h=40\)). The largest \(h=20\) error on the whole scan is \(\val{PsRelPsTwentyMax}\); the largest \(h=40\) error is \(\val{PsRelPsFortyMax}\). No P-spline \texttt{float32} solve fails the Cholesky test.
+
+\begin{table}[ht]
+\centering
+\scriptsize
+\resizebox{\linewidth}{!}{\input{generated/ex3_scan.tex}}
+\caption{Raw Whittaker versus P-spline Whittaker on the realistic record. Condition numbers are computed in \texttt{float64}. Relative errors compare the \texttt{float32} banded solve with the \texttt{float64} banded solve of the same system.}
+\label{tab:psscan}
+\end{table}
+
+\Cref{fig:floatcliff} plots the condition numbers and the relative errors against \(L_c\). The raw curve crosses the \texttt{float32} ceiling near \(L_c=\val{PsLcOneEighty}\) and then climbs like \(L_c^4\). The three P-spline curves stay several orders of magnitude lower. The lower panel shows the raw \texttt{float32} error rising through the huge-error cut, while the P-spline errors remain near \(10^{-5}\)--\(10^{-7}\) through the wavelengths used in this chapter, and stay well below the raw failure even at \(L_c=500\).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_float32_cliff.pdf}
+\caption{The \texttt{float32} power-of-4 conditioning cliff. Top: condition number \(\kappa\) versus cutoff wavelength \(L_c\) for raw Whittaker and for P-splines with \(h=10,20,40\). The dashed line is the \texttt{float32} ceiling \(1/\epsilon_{\mathrm{mach}}=\val{PsInvEps}\). Bottom: relative error of the \texttt{float32} banded solve against the \texttt{float64} solve. The vertical guide marks the first raw failure at \(L_c=\val{PsLcFail}\); the later guide marks the first raw Cholesky failure at \(L_c=\val{PsLcChol}\).}
+\label{fig:floatcliff}
+\end{figure}
+
+\begin{example}[reading the cliff]
+At \(L_c=\val{PsLcNinety}\) the raw system is still factorable in \texttt{float32}, and its relative error is already \(\val{PsRelRawNinety}\). The P-spline with \(h=20\) returns the same background as its \texttt{float64} twin to \(\val{PsRelPsTwentyNinety}\). Nothing about the statistical model has changed. The only change is the discretisation: \(K=\val{PsKTwenty}\) knot coefficients instead of \(N=\val{PsN}\) sample values, and a penalty whose units match that coarser grid.
+\end{example}
+
 \section{Pseudocode and references}\label{sec:pseudo}
 
 \subsection{The full pipeline}
@@ -620,11 +1071,14 @@ The detection scores computed from the Tukey residual are the ones quoted in \cr
 
 The banded solve is the one described in \cref{sec:loss}: form \(A=\diag(w)+\lambda K\), factor \(A=LL^T\) with a three-band lower factor, then forward- and back-substitute. Each solve is \(O(N)\). The prefix-sum scan never rebuilds a window sum from scratch.
 
+When the solve must run in \texttt{float32}, or when \(L_c\) is large enough that \(\kappa(I+\lambda D_2^T D_2)\) approaches \(1/\epsilon_{\mathrm{mach}}\), replace steps 5--8 by the P-spline algorithm of \cref{sec:pspline}: build \(B\), set \(\lambda_{\mathrm{knot}}=\lambda/h^3\), and solve the \(K\times K\) heptadiagonal system. When a flat-top defect of width \(W\) must remain in the residual, choose \(L_c\gtrsim 2W\) to \(3W\) as in \cref{sec:plateau}.
+
 \subsection{Where to read more}
 
 \begin{itemize}
   \item P.\,J.~Huber, \enquote{Robust estimation of a location parameter}, \emph{Annals of Mathematical Statistics} 35(1), 1964. The original Huber loss and the minimax location problem.
   \item P.\,H.~C.~Eilers, \enquote{A perfect smoother}, \emph{Analytical Chemistry} 75(14), 2003. Whittaker smoothing as penalised least squares, including the banded solver and the choice of \(\lambda\).
+  \item P.\,H.~C.~Eilers and B.\,D.~Marx, \enquote{Flexible smoothing with B-splines and penalties}, \emph{Statistical Science} 11(2):89--121, 1996. P-splines: equally spaced B-splines with a difference penalty on the knot coefficients.
   \item V.~Mazet, C.~Carteret, D.~Brie, J.~Idier and B.~Humbert, \enquote{Background removal from spectra by designing and minimising a non-quadratic cost function}, \emph{Chemometrics and Intelligent Laboratory Systems} 76(2), 2005. Robust and asymmetric costs for spectroscopic backgrounds, of which Huber Whittaker smoothing is a close relative.
   \item D.~Garcia, \enquote{Robust smoothing of gridded data in one and higher dimensions with missing values}, \emph{Computational Statistics \& Data Analysis} 54(4), 2010. Whittaker smoothing in 1D and 2D, DCT solvers, missing values, and a robust iteratively reweighted variant.
 \end{itemize}
