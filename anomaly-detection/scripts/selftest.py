@@ -6,6 +6,10 @@ from ad import (
     whittaker, solve_dense, irls_huber, irls_tukey, huber_then_tukey,
     mad_sigma, huber_weights, tukey_weights, lambda_from_Lc, frequency_response,
     MAD_NORM, HUBER_K95, TUKEY_C95,
+    bspline_design, lambda_knot_from_Lc, pspline_whittaker, whittaker_dtype,
+    raw_whittaker_matrix, pspline_matrix, condition_number_sym,
+    assemble_pspline_matrix, bands_of_symmetric, cholesky_band_solve,
+    cox_de_boor_levels, uniform_knots,
 )
 
 rng = np.random.default_rng(0)
@@ -110,6 +114,79 @@ check('cutoff H near 1/2', abs(H - 0.5) < 0.08, f'H(wc)={H:.4f} lam={lam:.4f}')
 # ---- 95% constants
 check('Huber k 95%', abs(HUBER_K95 - 1.345) < 1e-12)
 check('Tukey c 95%', abs(TUKEY_C95 - 4.685) < 1e-12)
+
+# ---- B-spline partition of unity, local support, non-negativity
+B, knots = bspline_design(64, 8.0)
+row_sums = B.sum(axis=1)
+nnz = (np.abs(B) > 1e-14).sum(axis=1)
+check('B-spline partition of unity', np.allclose(row_sums, 1.0),
+      f'row sums {row_sums.min():.6f}..{row_sums.max():.6f}')
+check('cubic local support: at most 4 nonzeros', int(nnz.max()) <= 4,
+      f'max nnz={int(nnz.max())}')
+check('B-spline non-negativity', np.min(B) >= -1e-14, f'min={np.min(B):.2e}')
+
+# Cox--de Boor at a knot: cubic values sum to 1
+levels = cox_de_boor_levels(8.0, knots, degree=3)
+check('Cox-de Boor cubic sums to 1', abs(levels[-1].sum() - 1.0) < 1e-12,
+      f'sum={levels[-1].sum():.6f}')
+
+# ---- P-spline banded vs dense, float64
+x = rng.standard_normal(120)
+b_ps, theta, B, lamk = pspline_whittaker(x, 80.0, 10.0, dtype=np.float64)
+A = assemble_pspline_matrix(B, np.ones(len(x)), lamk, dtype=np.float64)
+theta_d = np.linalg.solve(A, B.T @ x)
+err = np.max(np.abs(theta - theta_d))
+check('P-spline banded vs dense', err < 1e-12, f'max |diff|={err:.2e}')
+# half-bandwidth 3: A[i,j] = 0 for |i-j| > 3
+bw_ok = True
+for i in range(A.shape[0]):
+    for j in range(A.shape[1]):
+        if abs(i - j) > 3 and abs(A[i, j]) > 1e-12:
+            bw_ok = False
+check('P-spline matrix half-bandwidth 3', bw_ok)
+
+# lambda_knot scaling
+check('lambda_knot = lambda_raw / h^3',
+      abs(lambda_knot_from_Lc(100.0, 10.0) - lambda_from_Lc(100.0) / 1000.0) < 1e-9)
+
+# ---- Nyquist Rayleigh quotient of D2^T D2 approaches 16
+Nny = 256
+K = gram_D2(Nny)
+v = np.array([1.0 if i % 2 == 0 else -1.0 for i in range(Nny)])
+ray = float((v @ K @ v) / (v @ v))
+check('Nyquist Rayleigh near 16', abs(ray - 16.0) < 0.2, f'rayleigh={ray:.4f}')
+ev = np.linalg.eigvalsh(K)
+check('D2^T D2 kernel dimension 2', np.sum(np.abs(ev) < 1e-10) == 2,
+      f'smallest eigs {ev[:3]}')
+
+# ---- float64 banded Whittaker matches the existing solver
+x = rng.standard_normal(80)
+lam = lambda_from_Lc(60.0)
+b_old = whittaker(x, lam, banded=True)
+b_new = whittaker_dtype(x, lam, dtype=np.float64)
+err = np.max(np.abs(b_old - b_new))
+check('dtype Whittaker matches pent solve', err < 1e-12, f'max |diff|={err:.2e}')
+
+# P-spline condition number drops by roughly h^4 at large L_c
+Nps = 320
+Araw = raw_whittaker_matrix(Nps, lambda_from_Lc(400.0))
+kap_raw, _, _ = condition_number_sym(Araw)
+Aps, _, _, _ = pspline_matrix(Nps, 400.0, 20.0)
+kap_ps, _, _ = condition_number_sym(Aps)
+ratio = kap_raw / kap_ps
+check('P-spline kappa drop comparable to h^4',
+      0.2 * (20.0 ** 4) < ratio < 5.0 * (20.0 ** 4),
+      f'ratio={ratio:.1f} h^4={20**4}')
+
+# ---- Tukey window: flat interior, zero outside, distinct from the biweight
+n = np.arange(80)
+# local import kept tiny: the window lives in ex4_plateau
+from ex4_plateau import tukey_window
+w = tukey_window(n, centre=40, width=24, alpha=0.5)
+check('Tukey window vanishes outside its support', w[20] == 0.0 and w[60] == 0.0)
+check('Tukey window is flat on the interior', np.allclose(w[36:45], 1.0),
+      f'interior {w[36:45]}')
+check('Tukey window peak is 1', abs(w.max() - 1.0) < 1e-15)
 
 if not ok:
     raise SystemExit('selftest FAILED')
