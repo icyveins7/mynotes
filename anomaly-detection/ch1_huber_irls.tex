@@ -1147,6 +1147,121 @@ The P-spline solves stay accurate across the same range. At \(L_c=\val{PsLcFail}
 At \(L_c=\val{PsLcNinety}\) the raw system is still factorable in \texttt{float32}, and its relative error is already \(\val{PsRelRawNinety}\). The P-spline with \(h=20\) returns the same background as its \texttt{float64} twin to \(\val{PsRelPsTwentyNinety}\). Nothing about the statistical model has changed. The only change is the discretisation: \(K=\val{PsKTwenty}\) knot coefficients instead of \(N=\val{PsN}\) sample values, and a penalty whose units match that coarser grid.
 \end{example}
 
+\section{Practical parameter-setting checklist}\label{sec:checklist}
+
+This section is the order in which the parameters are set once a solver is in hand. Each item has two parts: what the parameter controls, and the formula or rule that fixes its value. The derivations are in the earlier sections; the formulae are repeated here so the checklist can be used on its own.
+
+\subsection{\texorpdfstring{Noise scale \(\hat\sigma\)}{Noise scale sigma-hat}}
+
+\textbf{Intuition.} \(\hat\sigma\) is the noise amplitude of the record after a locally constant background has been removed. Every robust cutoff below is a multiple of this scale.
+
+\textbf{Calculation.} Take first differences \(\Delta x_n=x_{n+1}-x_n\) and set
+\begin{equation}\label{eq:checksigma}
+  \hat\sigma
+  \;=\;
+  \frac{\median\bigl(|\Delta x|\bigr)}{0.6745\,\sqrt{2}},
+\end{equation}
+as in \eqref{eq:madsigma}. Estimate \(\hat\sigma\) from the raw record, before any background removal.
+
+\subsection{\texorpdfstring{Huber cutoff \(\delta\)}{Huber cutoff delta}}
+
+\textbf{Intuition.} \(\delta\) is the residual size at which a sample stops being treated as ordinary least-squares data. Beyond \(\delta\), the upward pull of that sample is capped at \(\delta\), independent of how tall the residual is.
+
+\textbf{Calculation.} Use the \(95\%\) Gaussian-efficiency constant,
+\begin{equation}\label{eq:checkdelta}
+  \delta \;=\; 1.345\,\hat\sigma.
+\end{equation}
+
+\subsection{\texorpdfstring{Tukey biweight cutoff \(c\)}{Tukey biweight cutoff c}}
+
+\textbf{Intuition.} \(c\) is the residual size at which Tukey's biweight sets a sample weight to exact zero. The finish is applied only after the Huber warm start, so that the residuals it sees are already the residuals of a convex robust fit.
+
+\textbf{Calculation.} Use the matching \(95\%\) constant,
+\begin{equation}\label{eq:checkc}
+  c \;=\; 4.685\,\hat\sigma.
+\end{equation}
+Always warm-start Tukey's biweight from the converged Huber fit.
+
+\subsection{\texorpdfstring{Cutoff wavelength \(L_c\)}{Cutoff wavelength Lc}}
+
+\textbf{Intuition.} \(L_c\) is the shortest wavelength the background is allowed to preserve. Variations shorter than \(L_c\) are suppressed from the background and left in the residual. Variations longer than \(L_c\) are treated as background and followed.
+
+\textbf{Calculation.} Choose \(L_c\) shorter than the tightest real bend of the background, and longer than the anomalies that must remain in the residual. For a flat-top anomaly of width \(W\), keep
+\begin{equation}\label{eq:checklc}
+  L_c \;\gtrsim\; 2W \text{ to } 3W,
+\end{equation}
+as in \eqref{eq:plateaurule}. If a data-driven check is wanted, Morozov's discrepancy rule chooses the smallest \(\lambda\) whose Huber inlier residual RMS reaches \(\hat\sigma\), and robust GCV scores the weighted smoother after the Huber weights have been frozen. Ordinary GCV on the raw contaminated record is unsafe, because it shrinks \(\lambda\) in order to fit the anomalies.
+
+\subsection{\texorpdfstring{Raw Whittaker stiffness \(\lambda\)}{Raw Whittaker stiffness lambda}}
+
+\textbf{Intuition.} \(\lambda\) is the exchange rate between staying close to the data and keeping the background unbent. Larger \(\lambda\) means a stiffer rod and a longer cutoff wavelength.
+
+\textbf{Calculation.} Once \(L_c\) is chosen,
+\begin{equation}\label{eq:checklam}
+  \lambda \;\approx\; \Bigl(\frac{L_c}{2\pi}\Bigr)^4.
+\end{equation}
+In \texttt{float64} this raw system is safe at every \(L_c\) used in these notes. In \texttt{float32}, switch to P-splines before the raw condition number reaches the single-precision ceiling. On the length-\(\val{PsN}\) record that ceiling is already crossed at \(L_c=\val{PsLcOneEighty}\), where \(\kappa(I+\lambda D_2^T D_2)=\val{PsKappaOneEighty}\). The first raw \texttt{float32} failure on the scan is \(L_c=\val{PsLcFail}\), and the data term is swallowed once \(6\lambda\) exceeds \(2^{24}\), at \(L_c=\val{PsLcSwallow}\).
+
+\subsection{\texorpdfstring{P-spline knot spacing \(h\) and knot count \(K\)}{P-spline knot spacing h and knot count K}}
+
+\textbf{Intuition.} \(h\) is the spacing, in samples, of the coarse B-spline grid. A smaller \(h\) lets the background follow tighter bends. A larger \(h\) makes the \(K\times K\) system better conditioned. \(K\) is the number of knot coefficients, much smaller than the number of samples \(N\).
+
+\textbf{Calculation.} Set the knot spacing near one tenth of the cutoff,
+\begin{equation}\label{eq:checkh}
+  h \;\approx\; \frac{L_c}{10},
+\end{equation}
+and keep it inside the band from about \(L_c/12\) to \(L_c/8\). That spacing is fine enough for the spline to resolve real background bends of wavelength \(L_c\), and coarse enough for the factor \(h^4\) to drop the condition number safely into \texttt{float32}. With cubic degree \(p=3\), and with the knot grid extended by \(p\) intervals past each end of the record,
+\begin{equation}\label{eq:checkK}
+  K \;\approx\; \frac{N}{h} + p.
+\end{equation}
+
+\subsection{\texorpdfstring{P-spline penalty \(\lambda_{\mathrm{knot}}\)}{P-spline penalty lambda-knot}}
+
+\textbf{Intuition.} \(\lambda_{\mathrm{knot}}\) is the Whittaker stiffness measured on the knot coefficients. It is the knot-space counterpart of \(\lambda\), chosen so that the coarse grid has the same physical cutoff \(L_c\) as the raw smoother.
+
+\textbf{Calculation.} Use the scaling derived in \eqref{eq:lamknot}. With \(\lambda_{\mathrm{raw}}=(L_c/2\pi)^4\),
+\begin{equation}\label{eq:checklamknot}
+  \lambda_{\mathrm{knot}}
+  \;=\;
+  \frac{\lambda_{\mathrm{raw}}}{h^3}.
+\end{equation}
+The scripts set this value exactly. The factor is \(h^3\), not \(h^4\): the data diagonal of the P-spline system scales like \(h\), and the knot curvature is larger than the sample curvature by \(h^4\), so matching \(\lambda_{\mathrm{raw}}/h^4\) against a data scale of \(h\) leaves \(\lambda_{\mathrm{knot}}=\lambda_{\mathrm{raw}}/h^3\).
+
+\subsection{IRLS iterations and the detection cutoff}
+
+\textbf{Intuition.} The iteration count controls how completely the robust weights settle. The detection cutoff controls how large a residual score must be before a stretch is flagged. Huber is run first because it is convex. Tukey is run second, from that warm start, because it can drive outlier weights to zero.
+
+\textbf{Calculation.} Start from the ordinary Whittaker fit, run Huber IRLS until \(\|b^{\mathrm{new}}-b\|_\infty\) falls below a tolerance such as \(10^{-8}\), then run the Tukey finish from the Huber solution with the same stopping rule. On the records of this chapter, Huber typically takes on the order of \(5\) to \(15\) solves and the Tukey finish takes a handful more. Always warm-start Tukey from Huber.
+
+For detection, form \(r=x-b\). A pointwise spike is flagged when \(|r_n|/\hat\sigma\) exceeds \(3\) or \(4\). A bump or an oscillation is scored by the multi-scale window energy \(E(n,L)\) of \eqref{eq:energy}, with a working cut
+\begin{equation}\label{eq:checknlp}
+  -\log_{10} p \;>\; 4.
+\end{equation}
+The scan tests many overlapping windows, so this single-window cut is a working default. When \(M\) windows are scored, a Bonferroni adjustment replaces the cut by \(p<10^{-4}/M\), equivalently \(-\log_{10} p > 4+\log_{10} M\). Overlapping windows that clear the cut are merged by taking the union of their sample ranges.
+
+\begin{table}[ht]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llp{8.6cm}@{}}
+\toprule
+Parameter & Order & Calculation \\
+\midrule
+\(\hat\sigma\) & 1 & \(\median(|\Delta x|)/(0.6745\sqrt{2})\) \\
+\(\delta\) & 2 & \(1.345\,\hat\sigma\) \\
+\(c\) & 3 & \(4.685\,\hat\sigma\), used after the Huber warm start \\
+\(L_c\) & 4 & shorter than the tightest background bend; \(\gtrsim 2W\) to \(3W\) \\
+\(\lambda\) & 5 & \((L_c/2\pi)^4\); in \texttt{float32}, switch to P-splines near \(L_c=\val{PsLcOneEighty}\) \\
+\(h\), \(K\) & 6 & \(h\approx L_c/10\); \(K\approx N/h+p\) with \(p=3\) \\
+\(\lambda_{\mathrm{knot}}\) & 7 & \(\lambda_{\mathrm{raw}}/h^3\), with \(\lambda_{\mathrm{raw}}=(L_c/2\pi)^4\) \\
+iterations, cutoff & 8 & Huber to tolerance, then Tukey; \(|r_n|/\hat\sigma>3\) or \(4\), or \(-\log_{10}p>4\) \\
+\bottomrule
+\end{tabular}
+\caption{Parameter-setting checklist, in the order the values are chosen. The intuition for each row is in the subsections above. The P-spline rows are used when the solve runs in \texttt{float32}, or whenever a coarse knot grid is preferred.}
+\label{tab:checklist}
+\end{table}
+
 \section{Pseudocode and references}\label{sec:pseudo}
 
 \subsection{The full pipeline}
