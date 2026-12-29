@@ -1,5 +1,7 @@
 # Matrix methods: annotated lecture notes
 
+Writing style and repo workflow: see the root [`AGENTS.md`](../AGENTS.md).
+
 Living notes on generic matrix methods. The first chapter is Preliminary Reading (triangular solves, SPD matrices, LU and \(LDL^T\)). Chapter 1 is Cholesky factorisation.
 
 Contents
