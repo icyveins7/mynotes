@@ -1,42 +1,28 @@
 \chapter{Charbonnier / Pseudo-Huber IRLS}\label{ch:ph}
 
-This chapter keeps the robust Whittaker pipeline of \cref{ch:huber} and changes one piece of it: the data loss. Huber's loss is convex, and its first derivative is continuous, but its second derivative jumps from \(1\) to \(0\) at \(|r|=\delta\). The Pseudo-Huber loss, which is Charbonnier's edge-preserving penalty written so that it matches the \(\tfrac12\) convention of these notes, is \(C^\infty\) and strictly convex. The ordinary normal equations, the banded solve, the MAD scale, the P-spline system and the residual detector do not change. This chapter derives the pieces that do.
+Huber's loss of \cref{sec:huber} is convex, and its first derivative is continuous, but its second derivative jumps from \(1\) to \(0\) at \(|r|=\delta\). A Newton step, an L-BFGS update, or a reverse-mode gradient therefore sees a kink in the curvature, even though the IRLS loop of that chapter never asks for the second derivative. We now replace the data loss by a smooth relative of the same shape: the Pseudo-Huber loss, which is Charbonnier's edge-preserving penalty written so that it matches the \(\tfrac12\) convention of these notes. The loss is \(C^\infty\) and strictly convex. We use the Whittaker penalty, the banded solve, the MAD scale, the P-spline system and the residual detector of \cref{ch:huber}, and we re-derive the loss, its limits, the influence, the curvature, the IRLS weight and the \(95\%\) tuning constant.
 
 \section{When to use this method, and the pros and cons}\label{sec:phwhen}
 
 \subsection{Target scenario}
 
-Use this method for the same records as \cref{sec:when}: a single 1D series, a smooth moving background, additive Gaussian noise, and sparse contiguous anomalies that are narrower than the smoothing scale \(L_c\). The output is again a background \(b\) and a residual \(r=x-b\), scored exactly as in \cref{sec:detect}.
+We use this method on the same records as \cref{sec:when}: a single 1D series, a smooth moving background, additive Gaussian noise, and sparse contiguous anomalies that are narrower than the smoothing scale \(L_c\). The output is a background \(b\) and a residual \(r=x-b\), scored as in \cref{sec:detect}.
 
-The reason to prefer this loss over Huber is numerical, not statistical. Reach for it when the solver wants a smooth objective:
-\begin{itemize}
-  \item a Newton or L-BFGS step, which reads the Hessian of the loss;
-  \item an automatic-differentiation or GPU kernel, which wants one branchless formula;
-  \item any code path that would otherwise special-case the kink at \(|r|=\delta\) and the point \(r=0\).
-\end{itemize}
-If the only solver in hand is the IRLS loop of \cref{sec:huber}, Huber remains the simpler weight. The comparison below is written so that the two can be swapped by editing that one line.
+The reason we prefer this loss over Huber is numerical. We use it when the solver wants a smooth objective. A Newton or L-BFGS step reads the Hessian of the loss, so a discontinuous second derivative is a genuine obstacle. An automatic-differentiation or GPU kernel wants one branchless formula, defined at every residual including the origin. Any code path that would otherwise special-case the kink at \(|r|=\delta\) and the point \(r=0\) is in the same situation. If the only solver in hand is the IRLS loop of \cref{sec:huber}, Huber remains the simpler weight: one minimum, one division, and an exact inlier zone. The comparison below is written so that the two losses can be swapped by editing that one line.
 
 \subsection{Pros and cons, set against Huber}
 
-The shared costs are unchanged, and they are not repeated here. Each IRLS step is still one banded solve of \eqref{eq:weighted}, still \(O(N)\). The problem is still convex, so the iteration still has a unique minimiser. Tukey's biweight is still the non-convex finish, and it is still warm-started from the convex fit. The assumptions of \cref{sec:when} still have to hold: anomalies sparse enough for the MAD scale, background smoother than the anomalies, noise close enough to Gaussian that a threshold in units of \(\hat\sigma\) means something.
-
-What changes, relative to plain Huber, is the shape of \(\rho\).
+Each IRLS step is one banded solve of the weighted system \eqref{eq:weighted} from \cref{sec:huber}, and that solve costs \(O(N)\) flops. The problem is convex, so the iteration has a unique minimiser. Tukey's biweight remains the non-convex finish, and we warm-start it from the convex fit, just as in \cref{sec:huber}. The assumptions of \cref{sec:when} have to hold here as well: anomalies sparse enough for the MAD scale, background smoother than the anomalies, and noise close enough to Gaussian that a threshold in units of \(\hat\sigma\) means something. Those costs and assumptions are the ones already written down in \cref{sec:when}. The new object in this chapter is the shape of \(\rho\).
 
 \begin{itemize}
-  \item \textbf{Smooth and strictly convex.} \(\rho_\delta^{\mathrm{PH}}\) is \(C^\infty\) on the whole line, and its second derivative is positive at every finite residual. Huber's second derivative jumps discontinuously from \(1\) to \(0\) at \(|r|=\delta\). A Newton step, an L-BFGS update, and a reverse-mode gradient all see a continuous curvature here, including at the old kink.
-  \item \textbf{One formula, defined at the origin.} The IRLS weight derived below is
-  \[
-    w_n \;=\; \frac{1}{\sqrt{1+(r_n/\delta)^2}}.
-  \]
-  The residual cancels, the expression equals \(1\) at \(r_n=0\), and there is no branch. Huber's weight \(\min(1,\delta/|r|)\) has the same value at the origin only after the convention \(w(0)=1\). The branchless writing of that Huber weight is \(\delta/\max(|r|,\delta)\): one maximum and one division, and no square root.
-  \item \textbf{No exact inlier zone.} Huber's weight is exactly \(1\) for every \(|r|\le\delta\). Pseudo-Huber's weight is strictly less than \(1\) for every \(r\neq 0\). A typical Gaussian residual of size \(\hat\sigma\) is therefore down-weighted a little even when it is an inlier. At Huber's own constant the weight of that residual is \(\val{PhWOneSigmaEq}\); at the \(95\%\) constant derived below it is \(\val{PhWOneSigma95}\).
-  \item \textbf{The \(95\%\) constant is not Huber's, and it is not wider.} Because every nonzero residual is down-weighted, it is tempting to widen \(\delta\) until the Gaussian efficiency returns to \(95\%\). The asymptotic calculation of \cref{sec:phare} goes the other way. Huber's \(\psi'\) is zero beyond \(\delta\), so those tails contribute nothing. Pseudo-Huber keeps a positive curvature in the tails, and that retained information more than pays for the mild inlier discount. The \(95\%\) root is \(\delta_{\mathrm{PH}}=\val{PhKNinetyFive}\,\hat\sigma\), a factor \(\val{PhKRatio}\) times Huber's \(\val{PhHuberK}\,\hat\sigma\).
-  \item \textbf{One square root per sample per iteration.} The weight line evaluates \(N\) square roots. The branchless Huber weight does not. On the realistic record of \cref{sec:ex2}, with the P-spline grid of spacing \(h=\val{PhPsH}\), that weight line took \(\val{PhUsWeight}\,\mu\mathrm{s}\) against \(\val{PhUsHuberWeight}\,\mu\mathrm{s}\) for the branchless Huber weight. The \(K\times K\) solve took \(\val{PhUsSolve}\,\mu\mathrm{s}\), so the weight line was \(\val{PhWeightShare}\%\) of the iteration. The square root is real work. On this record it is not the iteration. The raw \(N\times N\) solve, for comparison, took \(\val{PhUsRaw}\,\mu\mathrm{s}\).
+  \item The loss \(\rho_\delta^{\mathrm{PH}}\) is \(C^\infty\) on the whole line, and its second derivative is positive at every finite residual. Huber's second derivative jumps discontinuously from \(1\) to \(0\) at \(|r|=\delta\). A Newton step, an L-BFGS update, and a reverse-mode gradient all see a continuous curvature here, including at the old kink.
+  \item The IRLS weight derived below is \(w_n=1/\sqrt{1+(r_n/\delta)^2}\). The residual cancels, the expression equals \(1\) at \(r_n=0\), and there is no branch. Huber's weight \(\min(1,\delta/|r|)\) has the same value at the origin only after the convention \(w(0)=1\). The branchless writing of that Huber weight is \(\delta/\max(|r|,\delta)\): one maximum and one division, and no square root.
+  \item Huber's weight is exactly \(1\) for every \(|r|\le\delta\). Pseudo-Huber's weight is strictly less than \(1\) for every \(r\neq 0\). A typical Gaussian residual of size \(\hat\sigma\) is therefore down-weighted a little even when it is an inlier. At Huber's own constant the weight of that residual is \(\val{PhWOneSigmaEq}\); at the \(95\%\) constant derived below it is \(\val{PhWOneSigma95}\).
+  \item Because every nonzero residual is down-weighted, one might widen \(\delta\) until the Gaussian efficiency returns to \(95\%\). The asymptotic calculation of \cref{sec:phare} goes the other way. Huber's \(\psi'\) is zero beyond \(\delta\), so those tails contribute nothing. Pseudo-Huber keeps a positive curvature in the tails, and that retained information more than pays for the mild inlier discount. The \(95\%\) root is \(\delta_{\mathrm{PH}}=\val{PhKNinetyFive}\,\hat\sigma\), a factor \(\val{PhKRatio}\) times Huber's \(\val{PhHuberK}\,\hat\sigma\).
+  \item The weight line evaluates \(N\) square roots. On the realistic record of \cref{sec:ex2}, with the P-spline grid of spacing \(h=\val{PhPsH}\), that weight line took \(\val{PhUsWeight}\,\mu\mathrm{s}\) against \(\val{PhUsHuberWeight}\,\mu\mathrm{s}\) for the branchless Huber weight. The \(K\times K\) solve took \(\val{PhUsSolve}\,\mu\mathrm{s}\), so the weight line was \(\val{PhWeightShare}\%\) of the iteration. Evaluating the square root is real arithmetic, and on this record it is a small share of the iteration next to the solve. The raw \(N\times N\) solve, for comparison, took \(\val{PhUsRaw}\,\mu\mathrm{s}\).
 \end{itemize}
 
-\begin{caution}[same pipeline, different warm start]
-Pseudo-Huber is a convex robust loss with a bounded influence, so it is a valid warm start for Tukey's biweight, just as Huber is. It is not a drop-in replacement for the \emph{numbers}. At the same \(\delta\) the pull at a given residual is smaller, but the clean samples are down-weighted as well, and the equilibrium bow of a flat plateau can move either way. \Cref{sec:phplateau} measures both.
-\end{caution}
+Pseudo-Huber is a convex robust loss with a bounded influence, so it is a valid warm start for Tukey's biweight, just as Huber is. At the same \(\delta\) the pull at a given residual is smaller, and the clean samples are down-weighted as well. The equilibrium bow of a flat plateau can therefore move in either direction, depending on which of those two effects wins. \Cref{sec:phplateau} measures both. A Huber fit and a Pseudo-Huber fit at the same \(\delta\) produce different backgrounds, because the two weight formulae are different functions of the residual.
 
 \section{The Pseudo-Huber loss and its two limits}\label{sec:phloss}
 
@@ -58,17 +44,17 @@ Charbonnier's edge-preserving penalty, with a scale \(\varepsilon>0\), is
   \;=\;
   \sqrt{r^2+\varepsilon^2}-\varepsilon.
 \end{equation}
-Set \(\varepsilon=\delta\) and multiply by \(\delta\):
+We set \(\varepsilon=\delta\) and multiply by \(\delta\):
 \begin{align}
   \delta\,\rho_\delta^{\mathrm{C}}(r)
-  &= \delta\Bigl(\sqrt{r^2+\delta^2}-\delta\Bigr)\notag\\
+  &= \delta\Bigl(\sqrt{r^2+\delta^2}-\delta\Bigr)\cmt{(insert \eqref{eq:phcharb} with \(\varepsilon=\delta\))}\\
   &= \delta\sqrt{r^2+\delta^2}-\delta^2.\label{eq:phscaled}
 \end{align}
-Now rewrite \eqref{eq:phdef} over a common denominator inside the square root:
+Now we rewrite \eqref{eq:phdef} over a common denominator inside the square root:
 \begin{align}
   \rho_\delta^{\mathrm{PH}}(r)
-  &= \delta^2\Biggl(\sqrt{\frac{\delta^2+r^2}{\delta^2}}-1\Biggr)\notag\\
-  &= \delta^2\Biggl(\frac{\sqrt{r^2+\delta^2}}{\delta}-1\Biggr)\notag\\
+  &= \delta^2\Biggl(\sqrt{\frac{\delta^2+r^2}{\delta^2}}-1\Biggr)\cmt{(write \(1+(r/\delta)^2=(\delta^2+r^2)/\delta^2\))}\\
+  &= \delta^2\Biggl(\frac{\sqrt{r^2+\delta^2}}{\delta}-1\Biggr)\cmt{(the square root of a quotient)}\\
   &= \delta\sqrt{r^2+\delta^2}-\delta^2.\label{eq:phequiv}
 \end{align}
 The right-hand sides of \eqref{eq:phscaled} and \eqref{eq:phequiv} agree, so
@@ -77,7 +63,7 @@ The right-hand sides of \eqref{eq:phscaled} and \eqref{eq:phequiv} agree, so
   \;=\;
   \delta\,\rho_\delta^{\mathrm{C}}(r).
 \end{equation}
-The two losses have the same minimiser when they are used alone. Inside a Whittaker objective the factor \(\delta\) is not free: it sets the cap of the influence function, derived in \cref{sec:phderiv}, to \(\delta\) rather than to \(1\). That is the scale on which Pseudo-Huber is compared with Huber. The rest of this chapter uses \eqref{eq:phdef}.
+The two losses have the same minimiser when they are used alone, because one is a positive multiple of the other. Inside a Whittaker objective the factor \(\delta\) sets the cap of the influence function, derived in \cref{sec:phderiv}, to \(\delta\). Charbonnier's unscaled penalty would cap the influence at \(1\). We compare Pseudo-Huber with Huber on the shared cap \(\delta\), and the rest of this chapter uses \eqref{eq:phdef}.
 
 \subsection{Small residuals: the quadratic limit}
 
@@ -87,53 +73,60 @@ Let \(|r|\ll\delta\), and set \(u=(r/\delta)^2\). Then \(0\le u\ll 1\), and the 
   \;=\;
   1+\tfrac12 u-\tfrac18 u^2+O(u^3).
 \end{equation}
-(The coefficients are the binomial ones: \(\binom{1/2}{1}=\tfrac12\) and \(\binom{1/2}{2}=\tfrac12(-\tfrac12)/2=-\tfrac18\).) Substitute into \eqref{eq:phdef}:
+The coefficients are the binomial ones:
+\begin{align}
+  \binom{1/2}{1}
+  &= \tfrac12,\\
+  \binom{1/2}{2}
+  &= \frac{\tfrac12\bigl(\tfrac12-1\bigr)}{2}
+  = \frac{\tfrac12\bigl(-\tfrac12\bigr)}{2}
+  = -\tfrac18.
+\end{align}
+We substitute into \eqref{eq:phdef}:
 \begin{align}
   \rho_\delta^{\mathrm{PH}}(r)
-  &= \delta^2\Bigl(\sqrt{1+u}-1\Bigr)\notag\\
-  &= \delta^2\Bigl(\tfrac12 u-\tfrac18 u^2+O(u^3)\Bigr)\notag\\
-  &= \delta^2\Biggl(\tfrac12\frac{r^2}{\delta^2}-\tfrac18\frac{r^4}{\delta^4}+O\Bigl(\frac{r^6}{\delta^6}\Bigr)\Biggr)\notag\\
+  &= \delta^2\Bigl(\sqrt{1+u}-1\Bigr)\cmt{(definition, with \(u=(r/\delta)^2\))}\\
+  &= \delta^2\Bigl(\tfrac12 u-\tfrac18 u^2+O(u^3)\Bigr)\cmt{(insert \eqref{eq:phtaylor})}\\
+  &= \delta^2\Biggl(\tfrac12\frac{r^2}{\delta^2}-\tfrac18\frac{r^4}{\delta^4}+O\Bigl(\frac{r^6}{\delta^6}\Bigr)\Biggr)\cmt{(restore \(u=(r/\delta)^2\))}\\
   &= \tfrac12 r^2-\frac{r^4}{8\delta^2}+O\Bigl(\frac{r^6}{\delta^4}\Bigr).\label{eq:phsmall}
 \end{align}
-The leading term is exactly the quadratic used in \eqref{eq:whittaker} and in the inner piece of \eqref{eq:huber}. The next term is negative, so the loss bends away from the parabola immediately, but it is smaller than the leading term by a factor of order \((r/\delta)^2\). For the numerical check at \(\delta=1\) and \(r=\val{PhSmallR}\),
-\[
+The leading term is exactly the quadratic used in \eqref{eq:whittaker} and in the inner piece of \eqref{eq:huber}. The next term is negative, so the loss bends away from the parabola immediately, and it is smaller than the leading term by a factor of order \((r/\delta)^2\). For the numerical check at \(\delta=1\) and \(r=\val{PhSmallR}\),
+\begin{equation}
   \rho_\delta^{\mathrm{PH}}(r)=\val{PhRhoSmall},
   \qquad
   \tfrac12 r^2=\val{PhQuadSmall}.
-\]
+\end{equation}
+The two values agree to the displayed digits, as the expansion requires.
 
 \begin{remark}[why the \(\tfrac12\) survived]
-\Cref{sec:huber} puts a factor \(\tfrac12\) on the quadratic so that its derivative is \(r\) and the IRLS weight on that region is \(1\). Equation \eqref{eq:phsmall} says Pseudo-Huber inherits that convention. A penalty \(\lambda\) chosen for the ordinary smoother, or for Huber, is the same penalty here, in the regime where the residuals are small compared with \(\delta\).
+\Cref{sec:huber} puts a factor \(\tfrac12\) on the quadratic so that its derivative is \(r\) and the IRLS weight on that region is \(1\). Equation \eqref{eq:phsmall} says Pseudo-Huber inherits that convention. A penalty \(\lambda\) chosen for the ordinary smoother, or for Huber, is the same penalty here, in the regime where the residuals are small compared with \(\delta\). Multiplying the whole objective by a constant would leave the minimiser in place; we keep the \(\tfrac12\) so that \(\rho'(0)=0\) and \(\rho''(0)=1\), matching the normalisation used later for the Gaussian efficiency.
 \end{remark}
 
 \subsection{Large residuals: the linear limit}
 
-Now let \(|r|\gg\delta\). The loss is even, because \eqref{eq:phdef} depends on \(r\) only through \(r^2\), so it is enough to take \(r>0\) and then restore the absolute value. Factor \(r/\delta\) out of the square root:
+Now let \(|r|\gg\delta\). The loss is even, because \eqref{eq:phdef} depends on \(r\) only through \(r^2\), so it is enough to take \(r>0\) and then restore the absolute value. We factor \(r/\delta\) out of the square root:
 \begin{align}
   \sqrt{1+\bigl(r/\delta\bigr)^2}
-  &= \frac{r}{\delta}\sqrt{\bigl(\delta/r\bigr)^2+1}
-  \;=\;
-  \frac{r}{\delta}\sqrt{1+v},
+  &= \frac{r}{\delta}\sqrt{\bigl(\delta/r\bigr)^2+1}\cmt{(pull \(r/\delta\) out of the square root)}\\
+  &= \frac{r}{\delta}\sqrt{1+v},
 \end{align}
 where \(v=(\delta/r)^2\ll 1\). The same expansion \eqref{eq:phtaylor}, stopped after the linear term, gives \(\sqrt{1+v}=1+\tfrac12 v+O(v^2)\). Therefore
 \begin{align}
   \rho_\delta^{\mathrm{PH}}(r)
-  &= \delta^2\Biggl(\frac{r}{\delta}\sqrt{1+v}-1\Biggr)\notag\\
-  &= \delta r\Bigl(1+\tfrac12 v+O(v^2)\Bigr)-\delta^2\notag\\
+  &= \delta^2\Biggl(\frac{r}{\delta}\sqrt{1+v}-1\Biggr)\cmt{(insert the factored square root)}\\
+  &= \delta r\Bigl(1+\tfrac12 v+O(v^2)\Bigr)-\delta^2\cmt{(expand \(\sqrt{1+v}\))}\\
   &= \delta r+\frac{\delta^3}{2r}+O\Bigl(\frac{\delta^5}{r^3}\Bigr)-\delta^2.\label{eq:phlarge}
 \end{align}
-Dropping the terms that vanish as \(r\to\infty\), and restoring the sign,
+The last line used \(\delta r\cdot\tfrac12 v=\delta r\cdot\tfrac12(\delta/r)^2=\delta^3/(2r)\). Dropping the terms that vanish as \(r\to\infty\), and restoring the sign,
 \begin{equation}\label{eq:phasymp}
   \rho_\delta^{\mathrm{PH}}(r)
   \;\approx\;
   \delta\,|r|-\delta^2
   \qquad\text{for }|r|\gg\delta.
 \end{equation}
-Huber's outer piece, from \eqref{eq:huber}, is \(\delta(|r|-\tfrac12\delta)=\delta|r|-\tfrac12\delta^2\). Both losses are eventually linear with slope \(\delta\). They differ by the constant \(\tfrac12\delta^2\), which does not affect the derivative. At \(\delta=1\) and \(r=\val{PhLargeR}\), the loss is \(\val{PhRhoLarge}\) and the leading approximation \(\delta|r|-\delta^2\) is \(\val{PhAsymLarge}\). The next term in \eqref{eq:phlarge} is \(\delta^3/(2r)=1/40\), which accounts for the gap.
+Huber's outer piece, from \eqref{eq:huber}, is \(\delta(|r|-\tfrac12\delta)=\delta|r|-\tfrac12\delta^2\). Both losses are eventually linear with slope \(\delta\). They differ by the constant \(\tfrac12\delta^2\), which does not affect the derivative. At \(\delta=1\) and \(r=\val{PhLargeR}\), the loss is \(\val{PhRhoLarge}\) and the leading approximation \(\delta|r|-\delta^2\) is \(\val{PhAsymLarge}\). The next term in \eqref{eq:phlarge} is \(\delta^3/(2r)\), which accounts for the gap between those two displayed values.
 
-\begin{keyresult}[two limits]
-For \(|r|\ll\delta\), \(\rho_\delta^{\mathrm{PH}}(r)\approx\tfrac12 r^2\). For \(|r|\gg\delta\), \(\rho_\delta^{\mathrm{PH}}(r)\approx\delta|r|-\delta^2\). The loss is quadratic on typical noise and linear on a large anomaly, which is the shape Huber was built to have, without a corner at \(|r|=\delta\).
-\end{keyresult}
+For \(|r|\ll\delta\) we therefore have \(\rho_\delta^{\mathrm{PH}}(r)\approx\tfrac12 r^2\), and for \(|r|\gg\delta\) we have \(\rho_\delta^{\mathrm{PH}}(r)\approx\delta|r|-\delta^2\). The loss is quadratic on typical noise and linear on a large anomaly, which is the shape Huber was built to have, and the transition between those two regimes is smooth.
 
 The robust Whittaker objective is \eqref{eq:Jhuber} with this loss in place of Huber's:
 \begin{equation}\label{eq:phJ}
@@ -143,46 +136,45 @@ The robust Whittaker objective is \eqref{eq:Jhuber} with this loss in place of H
   \;+\;
   \frac\lambda2\,\|D_2 b\|_2^2.
 \end{equation}
-The penalty is the one derived in \cref{sec:loss}. Nothing about \(D_2\), the stencil \([1,-4,6,-4,1]\), or the cutoff rule \eqref{eq:Lc} has to be derived again.
+The penalty is the one derived in \cref{sec:loss}. We use the same \(D_2\), the same interior stencil \([1,-4,6,-4,1]\) of \eqref{eq:stencil}, and the same cutoff rule \eqref{eq:Lc}.
 
 \section{Influence, curvature, and the IRLS weight}\label{sec:phderiv}
 
 \subsection{The first derivative}
 
-Differentiate \eqref{eq:phdef}. Write the square root as a power, \(s(r)=(1+(r/\delta)^2)^{1/2}\), so that \(\rho_\delta^{\mathrm{PH}}(r)=\delta^2(s(r)-1)\). Then
+We differentiate \eqref{eq:phdef}. Write the square root as a power, \(s(r)=(1+(r/\delta)^2)^{1/2}\), so that \(\rho_\delta^{\mathrm{PH}}(r)=\delta^2(s(r)-1)\). Then
 \begin{align}
   s'(r)
-  &= \tfrac12\bigl(1+(r/\delta)^2\bigr)^{-1/2}\cdot\frac{2r}{\delta^2}\notag\\
+  &= \tfrac12\bigl(1+(r/\delta)^2\bigr)^{-1/2}\cdot\frac{2r}{\delta^2}\cmt{(chain rule on the square root)}\\
   &= \frac{r}{\delta^2}\bigl(1+(r/\delta)^2\bigr)^{-1/2}.
 \end{align}
-Multiply by the constant \(\delta^2\):
+We multiply by the constant \(\delta^2\):
 \begin{align}
   \psi_\delta^{\mathrm{PH}}(r)
   \;&:=\;
   \frac{d}{dr}\rho_\delta^{\mathrm{PH}}(r)
   \;=\;
-  \delta^2\,s'(r)\notag\\
+  \delta^2\,s'(r)\cmt{(the constant \(\delta^2\) comes out)}\\
   &= \frac{r}{\sqrt{1+(r/\delta)^2}}.\label{eq:phpsi}
 \end{align}
 This is the influence function. A residual of size \(r\) pulls the fit with force \(\psi_\delta^{\mathrm{PH}}(r)\).
 
-\subsection{\texorpdfstring{The influence is strictly below \(\delta\), and it approaches \(\pm\delta\)}{The influence is strictly below delta, and it approaches plus or minus delta}}
+\subsection{\texorpdfstring{The influence stays strictly below \(\delta\)}{The influence stays strictly below delta}}
 
 For \(r\neq 0\),
 \begin{align}
   \bigl|\psi_\delta^{\mathrm{PH}}(r)\bigr|
-  &= \frac{|r|}{\sqrt{1+(r/\delta)^2}}
-  \;=\;
-  \delta\cdot\frac{|r|/\delta}{\sqrt{1+(|r|/\delta)^2}}.\label{eq:phboundprep}
+  &= \frac{|r|}{\sqrt{1+(r/\delta)^2}}\cmt{(absolute value of \eqref{eq:phpsi})}\\
+  &= \delta\cdot\frac{|r|/\delta}{\sqrt{1+(|r|/\delta)^2}}.\label{eq:phboundprep}
 \end{align}
 The denominator is larger than the numerator, because
-\[
+\begin{equation}
   \sqrt{1+u^2}
   \;>\;
   \sqrt{u^2}
   \;=\;
   |u|
-\]
+\end{equation}
 for every finite \(u\), with \(u=|r|/\delta\). Hence
 \begin{equation}\label{eq:phbound}
   \bigl|\psi_\delta^{\mathrm{PH}}(r)\bigr|
@@ -190,11 +182,11 @@ for every finite \(u\), with \(u=|r|/\delta\). Hence
   \delta
   \qquad\text{for every finite }r.
 \end{equation}
-At \(r=0\) the influence is \(0\), which is also strictly below \(\delta\). To see the limit, divide the numerator and the denominator of \eqref{eq:phpsi} by \(r\), for \(r>0\):
+At \(r=0\) the influence is \(0\), which is also strictly below \(\delta\). To see the limit, we divide the numerator and the denominator of \eqref{eq:phpsi} by \(r\), for \(r>0\):
 \begin{align}
   \psi_\delta^{\mathrm{PH}}(r)
-  &= \frac{1}{\sqrt{1/r^2+1/\delta^2}}
-  \;\longrightarrow\;
+  &= \frac{1}{\sqrt{1/r^2+1/\delta^2}}\cmt{(divide numerator and denominator by \(r\))}\\
+  &\longrightarrow
   \frac{1}{1/\delta}
   \;=\;
   \delta
@@ -209,36 +201,36 @@ The function is odd, because the numerator of \eqref{eq:phpsi} is odd and the de
   \quad(r\to-\infty).
 \end{equation}
 Huber's influence \eqref{eq:psi} reaches the cap \(\delta\) at \(|r|=\delta\) and stays there. Pseudo-Huber approaches the same cap and never attains it. At \(|r|=\delta\),
-\[
+\begin{equation}
   \bigl|\psi_\delta^{\mathrm{PH}}(\delta)\bigr|
   \;=\;
   \frac{\delta}{\sqrt{2}}
   \;=\;
   \val{PhPsiFrac}\,\delta,
-\]
+\end{equation}
 which is \(\val{PhPsiAtDelta}\) when \(\delta=1\).
 
-\begin{intuition}[a cap you approach rather than hit]
-Huber's influence is a straight line through the origin that is clipped, hard, at \(\pm\delta\). Pseudo-Huber's influence is the same straight line near the origin, then bends and flattens onto the asymptotes \(\pm\delta\). A huge residual still cannot pull harder than \(\delta\), which is the property the plateau argument in \cref{sec:plateauheight} uses. It always pulls a little less than Huber does at the same residual and the same \(\delta\).
+\begin{intuition}[a cap we approach]
+Huber's influence is a straight line through the origin that is clipped, hard, at \(\pm\delta\). Pseudo-Huber's influence is the same straight line near the origin, then bends and flattens onto the asymptotes \(\pm\delta\). A huge residual cannot pull harder than \(\delta\), which is the property the plateau argument in \cref{sec:plateauheight} uses. At the same residual and the same \(\delta\), the Pseudo-Huber pull is always a little smaller than the Huber pull.
 \end{intuition}
 
 \subsection{The second derivative, and why the loss is strictly convex}
 
-Differentiate \eqref{eq:phpsi} as a product, \(r\cdot s(r)^{-1}\):
+We differentiate \eqref{eq:phpsi} as a product, \(r\cdot s(r)^{-1}\):
 \begin{align}
   \frac{d}{dr}\psi_\delta^{\mathrm{PH}}(r)
   &= s(r)^{-1}
-     + r\cdot\bigl(-1\bigr)\,s(r)^{-2}\cdot s'(r).
+     + r\cdot\bigl(-1\bigr)\,s(r)^{-2}\cdot s'(r).\cmt{(product rule)}
 \end{align}
-Insert \(s'(r)=(r/\delta^2)\,s(r)^{-1}\) from the previous subsection:
+We insert \(s'(r)=(r/\delta^2)\,s(r)^{-1}\) from the previous subsection:
 \begin{align}
   \frac{d^2}{dr^2}\rho_\delta^{\mathrm{PH}}(r)
   &= s(r)^{-1}
-     - r\cdot s(r)^{-2}\cdot\frac{r}{\delta^2}\,s(r)^{-1}\notag\\
+     - r\cdot s(r)^{-2}\cdot\frac{r}{\delta^2}\,s(r)^{-1}\cmt{(insert \(s'\))}\\
   &= s(r)^{-1}
-     - \frac{r^2}{\delta^2}\,s(r)^{-3}\notag\\
+     - \frac{r^2}{\delta^2}\,s(r)^{-3}\cmt{(collect the powers of \(s\))}\\
   &= s(r)^{-3}
-     \Biggl(s(r)^{2}-\frac{r^2}{\delta^2}\Biggr).
+     \Biggl(s(r)^{2}-\frac{r^2}{\delta^2}\Biggr).\cmt{(factor \(s^{-3}\))}
 \end{align}
 The term in parentheses is \(1+(r/\delta)^2-(r/\delta)^2=1\), so
 \begin{equation}\label{eq:phcurv}
@@ -248,43 +240,64 @@ The term in parentheses is \(1+(r/\delta)^2-(r/\delta)^2=1\), so
 \end{equation}
 The right-hand side is positive for every finite \(r\), because it is a negative power of a number strictly larger than \(1\) when \(r\neq 0\), and it equals \(1\) at \(r=0\). A function whose second derivative is positive everywhere is strictly convex. It is also \(C^\infty\): the expression under the power never vanishes, and a composition of smooth functions of a positive quantity stays smooth. There is no point at which a derivative has to be glued together from a left piece and a right piece.
 
-Huber's second derivative, by contrast, equals \(1\) for \(|r|<\delta\) and equals \(0\) for \(|r|>\delta\). At \(|r|=\delta\) the two one-sided second derivatives disagree, so \(\rho_\delta''\) does not exist there. The jump is from \(1\) down to \(0\). At that same location, \eqref{eq:phcurv} equals \(2^{-3/2}=\val{PhCurvAtDelta}\) when \(\delta=1\), and it continues smoothly down toward \(0\) as \(|r|\) grows.
+Huber's second derivative equals \(1\) for \(|r|<\delta\) and equals \(0\) for \(|r|>\delta\). At \(|r|=\delta\) the two one-sided second derivatives disagree, so \(\rho_\delta''\) does not exist there. The jump is from \(1\) down to \(0\). At that same location, \eqref{eq:phcurv} equals \(2^{-3/2}=\val{PhCurvAtDelta}\) when \(\delta=1\), and it continues smoothly down toward \(0\) as \(|r|\) grows.
 
-\begin{keyresult}[strict convexity]
-\(\rho_\delta^{\mathrm{PH}}\) is strictly convex and \(C^\infty\). The objective \eqref{eq:phJ} is therefore strictly convex in the vector \(b\): each data term is a strictly convex function of its own coordinate \(b_n\), and the penalty is convex. The minimiser is unique. Huber's objective is convex, with a unique minimiser for the reason given in \cref{sec:huber}, but its Hessian jumps whenever a residual crosses \(\delta\).
-\end{keyresult}
+Because \(\rho_\delta^{\mathrm{PH}}\) is strictly convex and \(C^\infty\), the objective \eqref{eq:phJ} is strictly convex in the vector \(b\): each data term is a strictly convex function of its own coordinate \(b_n\), and the penalty is convex. The minimiser is unique. Huber's objective is convex, with a unique minimiser for the reason given in \cref{sec:huber}, and its Hessian jumps whenever a residual crosses \(\delta\).
+
+\begin{example}[the four curves at \(r=\delta=1\)]
+We evaluate the loss, the influence, the curvature and the weight at the old Huber kink, with \(\delta=1\) and \(r=1\). The square root is \(\sqrt{1+1}=\sqrt{2}\). Then
+\begin{align}
+  \rho_1^{\mathrm{PH}}(1)
+  &= 1^2\bigl(\sqrt{2}-1\bigr)
+  = \sqrt{2}-1,\\
+  \psi_1^{\mathrm{PH}}(1)
+  &= \frac{1}{\sqrt{2}}
+  = \val{PhPsiAtDelta},\\
+  \frac{d^2}{dr^2}\rho_1^{\mathrm{PH}}(1)
+  &= \bigl(1+1\bigr)^{-3/2}
+  = 2^{-3/2}
+  = \val{PhCurvAtDelta},\\
+  w(1)
+  &= \frac{1}{\sqrt{2}}
+  = \val{PhWeightAtDelta}.
+\end{align}
+Huber's influence at the same point is already sitting on the cap, \(\psi_1(1)=1\). Pseudo-Huber's influence is \(\val{PhPsiAtDelta}\). Huber's second derivative has just jumped to \(0\); Pseudo-Huber's second derivative is \(\val{PhCurvAtDelta}\) and continues to fall as \(|r|\) grows.
+\end{example}
 
 \subsection{The IRLS weight}
 
-The stationarity condition is the same formal step as \eqref{eq:stat}. Differentiating \eqref{eq:phJ} in the coordinate \(b_n\), using \(\partial r_n/\partial b_n=-1\), and setting the gradient to zero produces
+The stationarity condition is the same formal step as \eqref{eq:stat}. We differentiate \eqref{eq:phJ} in the coordinate \(b_n\), using \(\partial r_n/\partial b_n=-1\), and set the gradient to zero:
 \begin{equation}\label{eq:phstat}
   \psi_\delta^{\mathrm{PH}}(x_n-b_n)
   \;=\;
   \lambda\,(D_2^T D_2 b)_n.
 \end{equation}
-Define the weight by dividing the influence by the residual. For \(r\neq 0\),
+We define the weight by dividing the influence by the residual. For \(r\neq 0\),
 \begin{align}
   w(r)
   \;&:=\;
-  \frac{\psi_\delta^{\mathrm{PH}}(r)}{r}
-  \;=\;
-  \frac{1}{r}\cdot\frac{r}{\sqrt{1+(r/\delta)^2}}\notag\\
+  \frac{\psi_\delta^{\mathrm{PH}}(r)}{r}\cmt{(the IRLS identity \(\psi(r)=w(r)\,r\))}\\
+  &= \frac{1}{r}\cdot\frac{r}{\sqrt{1+(r/\delta)^2}}\cmt{(insert \eqref{eq:phpsi})}\\
   &= \frac{1}{\sqrt{1+(r/\delta)^2}}.\label{eq:phw}
 \end{align}
 The factor \(r\) cancels for every \(r\neq 0\). The right-hand side is defined at \(r=0\) as well, where it equals \(1\), and that value is the limit of the quotient. No guard is required. Substituting \(w_n=w(r_n)\) turns \eqref{eq:phstat} into
 \begin{equation}\label{eq:phweighted}
   \bigl(W+\lambda D_2^T D_2\bigr)b \;=\; Wx,
 \end{equation}
-which is \eqref{eq:weighted} with this new diagonal. The IRLS loop is the loop of \cref{sec:huber}: freeze \(W\) at the current residual, solve the pentadiagonal system, and repeat. The stopping rule stays the infinity norm of \eqref{eq:checkstop}, with tolerance \(10^{-4}\hat\sigma\).
+which is \eqref{eq:weighted} with this new diagonal. We run the IRLS loop of \cref{sec:huber}: freeze \(W\) at the current residual, solve the pentadiagonal system, and repeat. The stopping rule is the infinity norm of \eqref{eq:checkstop}, with tolerance \(10^{-4}\hat\sigma\).
 
-\begin{keyresult}[Pseudo-Huber weight]
+\begin{keyresult}[Pseudo-Huber IRLS weight]
 Given residuals \(r^{(k)}=x-b^{(k)}\), set
 \[
   w_n^{(k)}
   \;=\;
   \frac{1}{\sqrt{1+\bigl(r_n^{(k)}/\delta\bigr)^2}}
 \]
-and solve \eqref{eq:phweighted}. Every nonzero residual is down-weighted. A residual much larger than \(\delta\) has weight about \(\delta/|r|\), the same decay as Huber's outer piece, but a little smaller because the denominator is \(\sqrt{r^2+\delta^2}\) rather than \(|r|\).
+and solve
+\[
+  \bigl(W^{(k)}+\lambda D_2^T D_2\bigr)b^{(k+1)} \;=\; W^{(k)} x.
+\]
+Every nonzero residual is down-weighted. A residual much larger than \(\delta\) has weight about \(\delta/|r|\), the same decay as Huber's outer piece, and a little smaller because the denominator is \(\sqrt{r^2+\delta^2}\). Huber's outer weight uses the denominator \(|r|\).
 \end{keyresult}
 
 \Cref{fig:phcurves} plots the loss, the influence, the second derivative and the weight against the quadratic and against Huber.
@@ -320,27 +333,25 @@ The script evaluates both expectations by adaptive Gaussian quadrature and solve
 \end{equation}
 At that constant the efficiency is \(\val{PhAreBook}\). At Huber's constant the Pseudo-Huber efficiency is higher, \(\val{PhAreAtHuberK}\). At the Pseudo-Huber constant, Huber's own efficiency has already fallen to \(\val{PhHuberAreAtPhK}\).
 
-The direction is the opposite of the first guess. Down-weighting inliers does cost efficiency, but Huber pays a different cost: \(\psi'(z)=0\) for \(|z|>k\), so every tail sample is discarded. Pseudo-Huber's curvature \eqref{eq:phcurv} stays positive in those tails. Near \(k\approx 1.3\) the tail contribution outweighs the inlier discount, and the \(95\%\) target is reached at a slightly smaller cap. The ratio of the two constants is \(\val{PhKRatio}\). Far above this operating point the curves cross and Pseudo-Huber becomes the less efficient of the two, because its inlier discount never switches off. The constant used below is the \(95\%\) root, not that large-\(k\) regime.
+Down-weighting inliers does cost efficiency. Huber pays a different cost: \(\psi'(z)=0\) for \(|z|>k\), so every tail sample is discarded from the curvature average in the denominator of \eqref{eq:phare}. Pseudo-Huber's curvature \eqref{eq:phcurv} stays positive in those tails. Near \(k\approx 1.3\) the tail contribution outweighs the inlier discount, and the \(95\%\) target is reached at a slightly smaller cap. The ratio of the two constants is \(\val{PhKRatio}\). Far above this operating point the curves cross and Pseudo-Huber becomes the less efficient of the two, because its inlier discount never switches off. The constant we use below is the \(95\%\) root of \eqref{eq:phareinv}.
 
 \begin{remark}[what is held fixed]
 The comparison uses the standard normalisation \(\psi'(0)=1\), which both losses satisfy: Huber's inner derivative is \(r\), and \eqref{eq:phcurv} equals \(1\) at the origin. No extra scale factor is applied to either influence before \eqref{eq:phareinv} is evaluated.
 \end{remark}
 
-\section{What the variants do}\label{sec:phvariants}
+\section{P-splines and the \texttt{float32} solve}\label{sec:phpspline}
 
-\subsection{P-splines, and the \texttt{float32} solve}\label{sec:phpspline}
-
-Replacing the background by a B-spline expansion \(b=B\theta\) does not touch the loss. The weighted P-spline objective is \eqref{eq:psplineJ}, and its normal equations are \eqref{eq:psnormal},
+We replace the background by a B-spline expansion \(b=B\theta\) exactly as in \cref{sec:pspline}. The loss sits on the sample residuals \(x_n-(B\theta)_n\). The weighted P-spline objective is \eqref{eq:psplineJ}, and its normal equations are \eqref{eq:psnormal}:
 \begin{equation}\label{eq:phps}
   \bigl(B^T W B+\lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta
   \;=\;
   B^T W x,
 \end{equation}
-followed by \(b=B\theta\). The matrix \(B^T W B\) is still heptadiagonal for cubic splines, the penalty is still the knot-space second-difference penalty, and the condition-number drop \eqref{eq:kappaps} is still a factor \(h^4\). Those facts are properties of \(B\) and of \(D_2\). They do not depend on how the diagonal of \(W\) was computed.
+followed by \(b=B\theta\). We use the same cubic design matrix \(B\), the same knot-space second-difference penalty, and the same conversion \(\lambda_{\mathrm{knot}}=\lambda_{\mathrm{raw}}/h^3\) of \eqref{eq:lamknot}. For cubic splines the matrix \(B^T W B\) is heptadiagonal, as derived in \cref{sec:pspline}, and the condition-number drop \eqref{eq:kappaps} is a factor \(h^4\). Those facts are properties of \(B\) and of \(D_2\). They do not depend on how the diagonal of \(W\) was computed.
 
-The only line that changes is the sample weight. Huber's update \(w_n=\min(1,\delta/|r_n|)\) becomes \eqref{eq:phw}. The design matrix \(B\) stays fixed for the whole iteration, as in the algorithm of \cref{sec:pspline}.
+The line that changes is the sample weight. Huber's update \(w_n=\min(1,\delta/|r_n|)\) becomes \eqref{eq:phw}. The design matrix \(B\) stays fixed for the whole iteration, as in the algorithm of \cref{sec:pspline}.
 
-The script checks that claim in arithmetic rather than by repeating the conditioning derivation. On the realistic record, the same cubic grid \(h=\val{PhPsH}\) is solved in \texttt{float32} and in \texttt{float64}, once with Huber weights and once with Pseudo-Huber weights, at the Huber threshold \(\delta=\val{PhDeltaH}\). The relative error \(\|b_{32}-b_{64}\|_2/\|b_{64}\|_2\) is
+The script checks that claim by solving the same P-spline systems in both precisions. On the realistic record, the same cubic grid \(h=\val{PhPsH}\) is solved in \texttt{float32} and in \texttt{float64}, once with Huber weights and once with Pseudo-Huber weights, at the Huber threshold \(\delta=\val{PhDeltaH}\). The relative error \(\|b_{32}-b_{64}\|_2/\|b_{64}\|_2\) is
 \begin{center}
 \renewcommand{\arraystretch}{1.15}
 \begin{tabular}{lccc}
@@ -352,11 +363,11 @@ Pseudo-Huber & \(\val{PhRelPNinety}\) & \(\val{PhRelPOneEighty}\) & \(\val{PhRel
 \bottomrule
 \end{tabular}
 \end{center}
-At the chapter cutoff the two errors are \(\val{PhRelHNinety}\) and \(\val{PhRelPNinety}\). At \(L_c=500\), where the raw Whittaker system has already lost the data term in \texttt{float32} (\cref{sec:pspexp}), the P-spline errors are \(\val{PhRelHFiveHundred}\) and \(\val{PhRelPFiveHundred}\). Changing the weight formula does not bring the conditioning cliff back.
+At the chapter cutoff the two errors are \(\val{PhRelHNinety}\) and \(\val{PhRelPNinety}\). At \(L_c=500\), where the raw Whittaker system has already lost the data term in \texttt{float32} (\cref{sec:pspexp}), the P-spline errors are \(\val{PhRelHFiveHundred}\) and \(\val{PhRelPFiveHundred}\). Changing the weight formula leaves the P-spline solve in the same accuracy range as the Huber P-spline solve.
 
-The practical difference at small \(K\) is the weight line, not the factorisation. With \(K\ll N\) the solve is a few dozen knot coefficients. The \(N\) square roots sit beside it. On this record they are the \(\val{PhWeightShare}\%\) quoted in \cref{sec:phwhen}, next to a branchless Huber weight that is one maximum and one division. The \(h^4\) rescue is unchanged either way.
+With \(K\ll N\) the solve is a few dozen knot coefficients. The \(N\) square roots sit beside it. On this record they are the \(\val{PhWeightShare}\%\) quoted in \cref{sec:phwhen}, next to a branchless Huber weight that is one maximum and one division. The \(h^4\) drop of \eqref{eq:kappaps} is a property of the knot grid, and both weight formulae inherit it.
 
-\subsection{Flat plateaus, and a Tukey warm start}\label{sec:phplateau}
+\section{Flat plateaus, and a Tukey warm start}\label{sec:phplateau}
 
 A flat-top anomaly is the case \cref{sec:plateau} and \cref{sec:plateauheight} were written for. On the flat interior, \(D_2 b=0\) once the fit has climbed, so the only bendiness cost is at the two edges. The stationarity condition \eqref{eq:phstat} balances that bendiness against the influence of the raised samples.
 
@@ -364,34 +375,37 @@ Because \eqref{eq:phlimit} caps the influence at \(\delta\), the balance on a re
 \begin{equation}\label{eq:phbalance}
   \lambda\,(D_2^T D_2 b)_n \;\approx\; \delta,
 \end{equation}
-which is \eqref{eq:plateaubalance} with the same right-hand side. The left-hand side is still a discrete fourth derivative. A bow of height \(h_{\mathrm{bow}}\) spread over a width \(W\) therefore still satisfies
+which is \eqref{eq:plateaubalance} with the same right-hand side. The left-hand side is a discrete fourth derivative, with interior stencil \([1,-4,6,-4,1]\) as in \eqref{eq:stencil}. A bow of height \(h_{\mathrm{bow}}\) spread over a width \(W\) therefore satisfies
 \begin{equation}\label{eq:phbow}
   h_{\mathrm{bow}} \;\propto\; \delta\Bigl(\frac{W}{L_c}\Bigr)^4,
 \end{equation}
-the scaling \eqref{eq:hbow}. Pseudo-Huber is a legitimate convex warm start for Tukey's biweight for the same reason Huber is: the bow saturates as the plateau grows taller, and a tall enough plateau leaves a midpoint residual above the biweight cutoff \(c\). The proportionality constant is not Huber's, for two reasons that the experiment separates.
+the scaling \eqref{eq:hbow}. Pseudo-Huber is a legitimate convex warm start for Tukey's biweight for the same reason Huber is: the bow saturates as the plateau grows taller, and a tall enough plateau leaves a midpoint residual above the biweight cutoff \(c\). The proportionality constant differs from Huber's, for two reasons that the experiment separates.
 
 First, at a fixed residual and a fixed \(\delta\), \eqref{eq:phbound} says the pull is strictly smaller than Huber's. In the moderate-height regime, where the residual has not yet reached the cap, that gap is visible in the bow.
 
-Second, Pseudo-Huber also down-weights the clean samples that pin the fit to the true background. Huber leaves most of those samples at weight \(1\). If the plateau weights fall by less than the clean weights do, the plateau pulls \emph{relatively} harder, and the equilibrium bow can rise even though every individual influence is smaller. That is a tall-plateau effect, because only then is \(\psi_\delta^{\mathrm{PH}}\) already close to its cap.
+Second, Pseudo-Huber also down-weights the clean samples that pin the fit to the true background. Huber leaves most of those samples at weight \(1\). If the plateau weights fall by less than the clean weights do, the plateau pulls relatively harder, and the equilibrium bow can rise even though every individual influence is smaller. That is a tall-plateau effect, because only then is \(\psi_\delta^{\mathrm{PH}}\) already close to its cap.
 
 The experiment is the one in \cref{sec:plateauheightxp}: width \(W=\val{PhPlatW}\), cutoff \(L_c=\val{PhPlatLc}\), centre \(n=\val{PhPlatCentre}\), moderate height \(A=\val{PhPlatMod}\) and tall height \(A=\val{PhPlatTall}\). Each record is fit three ways. Huber uses \(\delta=\val{PhHuberK}\,\hat\sigma\). Pseudo-Huber is run at that same \(\delta\), and again at \(\delta_{\mathrm{PH}}=\val{PhKNinetyFive}\,\hat\sigma\). Tukey's biweight uses the record's own cutoff \(c=4.685\,\hat\sigma\), warm-started from each convex fit.
 
 On the moderate record, \(\hat\sigma=\val{PhPlatSigmaMod}\), so the equal-delta threshold is \(\val{PhPlatDeltaHMod}\) and the \(95\%\) threshold is \(\val{PhPlatDeltaPMod}\). The biweight cutoff is \(c=\val{PhPlatCMod}\).
-\begin{itemize}
-  \item Huber bows by \(\val{PhPlatModeqbowH}\) at the midpoint. The midpoint residual is \(\val{PhPlatModeqresidH}\), below \(c\). The Tukey finish stays on the plateau: midpoint pull \(\val{PhPlatModeqbowHT}\), midpoint residual \(\val{PhPlatModeqresidHT}\). This is the absorbed moderate plateau of \cref{sec:plateauheightxp}.
-  \item Pseudo-Huber at the same \(\delta\) bows by \(\val{PhPlatModeqbowP}\), a little less. The midpoint residual rises to \(\val{PhPlatModeqresidP}\), still below \(c\), but \(\val{PhPlatModeqnbigP}\) samples on the window support now have \(|r|>c\), against \(\val{PhPlatModeqnbigH}\) after Huber. The Tukey finish, started from that residual, walks the midpoint residual up through \(c\) and returns the bow to \(\val{PhPlatModeqbowPT}\), with midpoint residual \(\val{PhPlatModeqresidPT}\). The flat top comes back.
-  \item At the matched \(95\%\) constant the cap is slightly lower, and the bow is slightly lower again: \(\val{PhPlatMod95bowP}\), midpoint residual \(\val{PhPlatMod95residP}\). The Tukey finish again recovers, with bow \(\val{PhPlatMod95bowPT}\).
-\end{itemize}
-The clean-sample weights tell the same story. Away from the window, Huber's mean weight is \(\val{PhPlatModeqwcleanH}\) and Pseudo-Huber's is \(\val{PhPlatModeqwcleanP}\). On this moderate plateau the pointwise gap in the influence still wins, and the bow falls.
+
+Huber bows by \(\val{PhPlatModeqbowH}\) at the midpoint. The midpoint residual is \(\val{PhPlatModeqresidH}\), below \(c\). The Tukey finish stays on the plateau: midpoint pull \(\val{PhPlatModeqbowHT}\), midpoint residual \(\val{PhPlatModeqresidHT}\). This is the absorbed moderate plateau of \cref{sec:plateauheightxp}.
+
+Pseudo-Huber at the same \(\delta\) bows by \(\val{PhPlatModeqbowP}\), a little less. The midpoint residual rises to \(\val{PhPlatModeqresidP}\), which remains below \(c\), and \(\val{PhPlatModeqnbigP}\) samples on the window support now have \(|r|>c\), against \(\val{PhPlatModeqnbigH}\) after Huber. The Tukey finish, started from that residual, walks the midpoint residual up through \(c\) and returns the bow to \(\val{PhPlatModeqbowPT}\), with midpoint residual \(\val{PhPlatModeqresidPT}\). The flat top comes back. Away from the window, Huber's mean weight is \(\val{PhPlatModeqwcleanH}\) and Pseudo-Huber's is \(\val{PhPlatModeqwcleanP}\). On this moderate plateau the pointwise gap in the influence wins, and the bow falls.
+
+At the matched \(95\%\) constant the cap is slightly lower, and the bow is slightly lower again: \(\val{PhPlatMod95bowP}\), midpoint residual \(\val{PhPlatMod95residP}\). The Tukey finish again recovers, with bow \(\val{PhPlatMod95bowPT}\).
 
 On the tall record, \(\hat\sigma=\val{PhPlatSigmaTall}\), \(\delta=\val{PhPlatDeltaHTall}\) and \(\delta_{\mathrm{PH}}=\val{PhPlatDeltaPTall}\), with \(c=\val{PhPlatCTall}\).
-\begin{itemize}
-  \item Huber bows by \(\val{PhPlatTalleqbowH}\). The midpoint residual \(\val{PhPlatTalleqresidH}\) exceeds \(c\), and the Tukey finish returns the bow to \(\val{PhPlatTalleqbowHT}\).
-  \item Pseudo-Huber at the same \(\delta\) bows by \(\val{PhPlatTalleqbowP}\), which is slightly \emph{higher} than Huber's bow. The midpoint residual is \(\val{PhPlatTalleqresidP}\). The influence there is \(\val{PhPlatTalleqpsiP}\), against Huber's cap \(\val{PhPlatTalleqpsiH}\): the pull has nearly reached \(\delta\). The clean-sample mean weight is \(\val{PhPlatTalleqwcleanP}\), against Huber's \(\val{PhPlatTalleqwcleanH}\). The plateau's relative pull is larger, and the bow follows it. The Tukey finish still recovers, bow \(\val{PhPlatTalleqbowPT}\), midpoint residual \(\val{PhPlatTalleqresidPT}\).
-  \item At the \(95\%\) constant the lower cap brings the bow back to \(\val{PhPlatTall95bowP}\), level with Huber's \(\val{PhPlatTalleqbowH}\). The Tukey finish recovers, bow \(\val{PhPlatTall95bowPT}\).
-\end{itemize}
 
-The saturation check uses a third height, \(A=\val{PhPlatScale}\), at the same width and the same equal-\(\delta\) Pseudo-Huber threshold. The height grows by a factor \(\val{PhPlatHeightRatio}\). The midpoint bow grows from \(\val{PhPlatModeqbowP}\) to \(\val{PhPlatBowPScale}\), a factor \(\val{PhPlatBowRatioP}\). A linear smoother would have scaled with the height. The capped influence does not. That is \eqref{eq:phbow}, measured on the same plateau the Huber chapter uses.
+Huber bows by \(\val{PhPlatTalleqbowH}\). The midpoint residual \(\val{PhPlatTalleqresidH}\) exceeds \(c\), and the Tukey finish returns the bow to \(\val{PhPlatTalleqbowHT}\).
+
+Pseudo-Huber at the same \(\delta\) bows by \(\val{PhPlatTalleqbowP}\), which is slightly higher than Huber's bow. The midpoint residual is \(\val{PhPlatTalleqresidP}\). The influence there is \(\val{PhPlatTalleqpsiP}\), against Huber's cap \(\val{PhPlatTalleqpsiH}\): the pull has nearly reached \(\delta\). The clean-sample mean weight is \(\val{PhPlatTalleqwcleanP}\), against Huber's \(\val{PhPlatTalleqwcleanH}\). The plateau's relative pull is larger, and the bow follows it. The Tukey finish recovers, with bow \(\val{PhPlatTalleqbowPT}\) and midpoint residual \(\val{PhPlatTalleqresidPT}\).
+
+At the \(95\%\) constant the lower cap brings the bow back to \(\val{PhPlatTall95bowP}\), level with Huber's \(\val{PhPlatTalleqbowH}\). The Tukey finish recovers, bow \(\val{PhPlatTall95bowPT}\).
+
+The saturation check uses a third height, \(A=\val{PhPlatScale}\), at the same width and the same equal-\(\delta\) Pseudo-Huber threshold. The height grows by a factor \(\val{PhPlatHeightRatio}\). The midpoint bow grows from \(\val{PhPlatModeqbowP}\) to \(\val{PhPlatBowPScale}\), a factor \(\val{PhPlatBowRatioP}\). A linear smoother scales with the height. The capped influence saturates. That is \eqref{eq:phbow}, measured on the same plateau the Huber chapter uses.
+
+On the moderate plateau the smaller Pseudo-Huber bow is enough to change the Tukey outcome: the finish recovers a flat top that the Huber warm start absorbs. On the tall plateau both warm starts already leave the midpoint above \(c\), and both finishes recover. Matching the \(95\%\) constants leaves that split in place. The Pseudo-Huber cap is the smaller one, and its tall bow sits at the same height as Huber's.
 
 \begin{figure}[H]
 \centering
@@ -408,21 +422,17 @@ The saturation check uses a third height, \(A=\val{PhPlatScale}\), at the same w
 \label{tab:phplateau}
 \end{table}
 
-\begin{example}[reading the two heights]
-On the moderate plateau the smaller Pseudo-Huber bow is enough to change the Tukey outcome: the finish recovers a flat top that the Huber warm start absorbs. On the tall plateau both warm starts already leave the midpoint above \(c\), and both finishes recover. Matching the \(95\%\) constants does not reverse this. The Pseudo-Huber cap is the smaller one, and its tall bow sits on top of Huber's rather than above it.
-\end{example}
-
-\subsection{Length-4 record, and the realistic signal}\label{sec:phcompare}
+\section{Length-4 record, and the realistic signal}\label{sec:phcompare}
 
 The length-4 record of \cref{sec:ex1} is \(x=(1,2,13,4)\), with \(\lambda=10\) and the prescribed Huber threshold \(\delta=\val{PhFourDelta}\). The matched Pseudo-Huber threshold on that scale is
-\[
+\begin{equation}
   \delta_{\mathrm{PH}}
   \;=\;
   \frac{\val{PhKNinetyFive}}{\val{PhHuberK}}\,\delta
   \;=\;
   \val{PhFourDeltaNinetyFive},
-\]
-and the Tukey cutoff stays \(c=\val{PhFourC}\). The ordinary Whittaker pull at the spike is \(\val{PhFourPullL}\). Huber reduces it to \(\val{PhFourPullH}\), in \(\val{PhFourHuberIters}\) iterations, with spike weight \(\val{PhFourWH}\).
+\end{equation}
+and the Tukey cutoff is \(c=\val{PhFourC}\). The ordinary Whittaker pull at the spike is \(\val{PhFourPullL}\). Huber reduces it to \(\val{PhFourPullH}\), in \(\val{PhFourHuberIters}\) iterations, with spike weight \(\val{PhFourWH}\).
 
 \begin{table}[ht]
 \centering
@@ -431,7 +441,7 @@ and the Tukey cutoff stays \(c=\val{PhFourC}\). The ordinary Whittaker pull at t
 \label{tab:phfour}
 \end{table}
 
-At equal \(\delta\), Pseudo-Huber's pull is \(\val{PhFourPullPeq}\), larger than Huber's \(\val{PhFourPullH}\), after \(\val{PhFourItersPeq}\) iterations. The spike weights are almost the same, \(\val{PhFourWPeq}\) against \(\val{PhFourWH}\). The extra pull comes from the three inliers: their weights drop below \(1\), so they hold the rod down less firmly, and the spike wins a little more of the compromise. At the \(95\%\) threshold the pull is \(\val{PhFourPullP95}\), still above Huber. In all three rows the Tukey finish removes the pull. On four samples the biweight can see that one point is the outlier, once a convex fit has stopped treating it as background.
+At equal \(\delta\), Pseudo-Huber's pull is \(\val{PhFourPullPeq}\), larger than Huber's \(\val{PhFourPullH}\), after \(\val{PhFourItersPeq}\) iterations. The spike weights are almost the same, \(\val{PhFourWPeq}\) against \(\val{PhFourWH}\). The extra pull comes from the three inliers: their weights drop below \(1\), so they hold the rod down less firmly, and the spike wins a little more of the compromise. At the \(95\%\) threshold the pull is \(\val{PhFourPullP95}\), which remains above Huber's pull. In all three rows the Tukey finish removes the pull. On four samples the biweight can see that one point is the outlier, once a convex fit has stopped treating it as background.
 
 The realistic record is the one in \cref{sec:ex2}: \(N=\val{PhN}\), \(\hat\sigma=\val{PhSigmaHat}\), \(L_c=\val{PhLc}\), \(\lambda=\val{PhLam}\). Huber's threshold is \(\delta=\val{PhDeltaH}\) and the Pseudo-Huber \(95\%\) threshold is \(\delta_{\mathrm{PH}}=\val{PhDelta}\), with the shared biweight cutoff \(c=\val{PhC}\).
 
@@ -449,42 +459,204 @@ The Tukey finish erases that difference. After Huber, after equal-\(\delta\) Pse
 
 Pointwise scores and the multi-scale energy \eqref{eq:energy} read the residual. They do not know which convex loss produced it. After the Tukey finish they are the scores of \cref{sec:detect}.
 
-\section{Checklist, pseudocode, and references}\label{sec:phcheck}
+\section{Practical parameter-setting checklist}\label{sec:phcheck}
 
-\subsection{What changes in the checklist}
+This section is the order in which we set the parameters once a solver is in hand. Each item has two parts: what the parameter controls, and the formula or rule that fixes its value. The derivations of the shared parameters are in \cref{sec:checklist}; we repeat the formulae here so the checklist can be used on its own. The two entries that the new loss actually changes are \(\delta\) and the weight line.
 
-\Cref{sec:checklist} is still the order in which the parameters are set. Two entries change, and the rest are pointers.
+\subsection{\texorpdfstring{Noise scale \(\hat\sigma\)}{Noise scale sigma-hat}}
 
-\begin{center}
-\renewcommand{\arraystretch}{1.2}
+\textbf{Intuition.} \(\hat\sigma\) is the noise amplitude of the record after a locally constant background has been removed. Every robust cutoff below is a multiple of this scale. We estimate it from the raw record, before any background removal, so that a smoother that has already absorbed an anomaly cannot shrink the scale.
+
+\textbf{Calculation.} Take first differences \(\Delta x_n=x_{n+1}-x_n\) and set
+\begin{equation}\label{eq:phchecksigma}
+  \hat\sigma
+  \;=\;
+  \frac{\median\bigl(|\Delta x|\bigr)}{0.6745\,\sqrt{2}},
+\end{equation}
+as in \eqref{eq:madsigma}. On the realistic record of \cref{sec:ex2} this returns \(\hat\sigma=\val{PhSigmaHat}\). On the length-4 toy record the spike dominates the three first differences, so that example uses a prescribed \(\delta\).
+
+\subsection{\texorpdfstring{Pseudo-Huber cutoff \(\delta_{\mathrm{PH}}\)}{Pseudo-Huber cutoff delta-PH}}
+
+\textbf{Intuition.} \(\delta_{\mathrm{PH}}\) is the residual size at which a sample starts to be treated as something other than ordinary least-squares data. The influence never quite reaches the cap, and the weight of a residual of size \(\hat\sigma\) is already a little below \(1\). We therefore set the cap from the \(95\%\) Gaussian-efficiency calculation of \cref{sec:phare}.
+
+\textbf{Calculation.} Use the root derived in \eqref{eq:phk},
+\begin{equation}\label{eq:phcheckdelta}
+  \delta_{\mathrm{PH}} \;=\; \val{PhKNinetyFive}\,\hat\sigma.
+\end{equation}
+On the realistic record this gives \(\delta_{\mathrm{PH}}=\val{PhDelta}\). Huber's constant on the same record is \(\delta=\val{PhDeltaH}\). If we want a side-by-side comparison at a shared cap, we may also run Pseudo-Huber at Huber's \(\delta\); the working default of this chapter is \(\delta_{\mathrm{PH}}\).
+
+\subsection{\texorpdfstring{Tukey biweight cutoff \(c\)}{Tukey biweight cutoff c}}
+
+\textbf{Intuition.} \(c\) is the residual size at which Tukey's biweight sets a sample weight to exact zero. We apply the finish only after the Pseudo-Huber warm start, so that the residuals it sees are already the residuals of a convex robust fit.
+
+\textbf{Calculation.} Use the matching \(95\%\) constant,
+\begin{equation}\label{eq:phcheckc}
+  c \;=\; 4.685\,\hat\sigma.
+\end{equation}
+On the realistic record this is \(c=\val{PhC}\). Always warm-start Tukey's biweight from the converged Pseudo-Huber fit.
+
+\subsection{\texorpdfstring{Cutoff wavelength \(L_c\)}{Cutoff wavelength Lc}}
+
+\textbf{Intuition.} \(L_c\) is the shortest wavelength the background is allowed to preserve. Variations shorter than \(L_c\) are suppressed from the background and left in the residual. Variations longer than \(L_c\) are treated as background and followed. We choose \(L_c\) from the background and the anomalies, as in \cref{sec:params}; the Whittaker penalty sets this scale.
+
+\textbf{Calculation.} Choose \(L_c\) shorter than the tightest real bend of the background, and longer than the anomalies that must remain in the residual. For a flat-top anomaly of width \(W\), keep
+\begin{equation}\label{eq:phchecklc}
+  L_c \;\gtrsim\; 2W \text{ to } 3W,
+\end{equation}
+as in \eqref{eq:plateaurule}. If a data-driven check is wanted, Morozov's discrepancy rule chooses the smallest \(\lambda\) whose inlier residual RMS reaches \(\hat\sigma\), and robust GCV scores the weighted smoother after the Pseudo-Huber weights have been frozen. Ordinary GCV on the raw contaminated record is unsafe, because it shrinks \(\lambda\) in order to fit the anomalies.
+
+\subsection{\texorpdfstring{Raw Whittaker stiffness \(\lambda\)}{Raw Whittaker stiffness lambda}}
+
+\textbf{Intuition.} \(\lambda\) is the exchange rate between staying close to the data and keeping the background unbent. Larger \(\lambda\) means a stiffer rod and a longer cutoff wavelength. Because the small-residual limit of \eqref{eq:phsmall} is \(\tfrac12 r^2\), a \(\lambda\) chosen for the ordinary smoother or for Huber is the same \(\lambda\) here.
+
+\textbf{Calculation.} Once \(L_c\) is chosen,
+\begin{equation}\label{eq:phchecklam}
+  \lambda \;\approx\; \Bigl(\frac{L_c}{2\pi}\Bigr)^4.
+\end{equation}
+On the realistic record, \(L_c=\val{PhLc}\) gives \(\lambda=\val{PhLam}\). In \texttt{float64} this raw system is safe at every \(L_c\) used in these notes. In \texttt{float32}, switch to P-splines before the raw condition number reaches the single-precision ceiling, as in \cref{sec:pspline}.
+
+\subsection{\texorpdfstring{P-spline knot spacing \(h\) and knot count \(K\)}{P-spline knot spacing h and knot count K}}
+
+\textbf{Intuition.} \(h\) is the spacing, in samples, of the coarse B-spline grid. A smaller \(h\) lets the background follow tighter bends. A larger \(h\) makes the \(K\times K\) system better conditioned. \(K\) is the number of knot coefficients, much smaller than the number of samples \(N\). We choose \(h\) from \(L_c\) by the same rule as \cref{sec:checklist}.
+
+\textbf{Calculation.} Set the knot spacing near one tenth of the cutoff,
+\begin{equation}\label{eq:phcheckh}
+  h \;\approx\; \frac{L_c}{10},
+\end{equation}
+and keep it inside the band from about \(L_c/12\) to \(L_c/8\). That spacing is fine enough for the spline to resolve real background bends of wavelength \(L_c\), and coarse enough for the factor \(h^4\) to drop the condition number safely into \texttt{float32}. With cubic degree \(p=3\), and with the knot grid extended by \(p\) intervals past each end of the record,
+\begin{equation}\label{eq:phcheckK}
+  K \;\approx\; \frac{N}{h} + p.
+\end{equation}
+The \texttt{float32} experiment of \cref{sec:phpspline} used \(h=\val{PhPsH}\).
+
+\subsection{\texorpdfstring{P-spline penalty \(\lambda_{\mathrm{knot}}\)}{P-spline penalty lambda-knot}}
+
+\textbf{Intuition.} \(\lambda_{\mathrm{knot}}\) is the Whittaker stiffness measured on the knot coefficients. It is the knot-space counterpart of \(\lambda\), chosen so that the coarse grid has the same physical cutoff \(L_c\) as the raw smoother.
+
+\textbf{Calculation.} Use the scaling derived in \eqref{eq:lamknot}. With \(\lambda_{\mathrm{raw}}=(L_c/2\pi)^4\),
+\begin{equation}\label{eq:phchecklamknot}
+  \lambda_{\mathrm{knot}}
+  \;=\;
+  \frac{\lambda_{\mathrm{raw}}}{h^3}.
+\end{equation}
+The scripts set this value exactly. The factor is \(h^3\): the data diagonal of the P-spline system scales like \(h\), and the knot curvature is larger than the sample curvature by \(h^4\), so matching \(\lambda_{\mathrm{raw}}/h^4\) against a data scale of \(h\) leaves \(\lambda_{\mathrm{knot}}=\lambda_{\mathrm{raw}}/h^3\).
+
+\subsection{Sample weights}
+
+\textbf{Intuition.} The weight \(w_n\) is the fraction of ordinary least-squares pull that sample \(n\) is allowed to keep. A residual of size zero keeps weight \(1\). A residual much larger than \(\delta_{\mathrm{PH}}\) keeps a weight of order \(\delta_{\mathrm{PH}}/|r_n|\). There is no residual at which the weight jumps, and there is no residual at which the weight is exactly \(1\) except the origin.
+
+\textbf{Calculation.} From the current residual \(r_n=x_n-b_n\),
+\begin{equation}\label{eq:phcheckw}
+  w_n
+  \;=\;
+  \frac{1}{\sqrt{1+(r_n/\delta_{\mathrm{PH}})^2}},
+\end{equation}
+as derived in \eqref{eq:phw}. There is no test for \(r_n=0\). After the convex iteration has converged, the Tukey finish replaces this line by \eqref{eq:tukeyw}.
+
+\subsection{IRLS iterations and the detection cutoff}
+
+\textbf{Intuition.} The iteration count controls how completely the robust weights settle. The detection cutoff controls how large a residual score must be before a stretch is flagged. We run Pseudo-Huber first because it is convex. We run Tukey second, from that warm start, because it can drive outlier weights to zero.
+
+\textbf{Calculation.} Start from the ordinary Whittaker fit and run Pseudo-Huber IRLS until the largest sample movement falls below a tolerance scaled to the noise floor. The stopping measure is the infinity norm
+\begin{equation}\label{eq:phcheckstop}
+  \|b^{\mathrm{new}}-b\|_\infty
+  \;=\;
+  \max_n \bigl|b^{\mathrm{new}}_n-b_n\bigr|.
+\end{equation}
+The iteration stops when the single biggest-moving sample has stopped moving. An \(\ell_2\) average would dilute a local movement under an anomaly across the whole record. Use a tolerance between \(10^{-3}\hat\sigma\) and \(10^{-4}\hat\sigma\), for example \(10^{-4}\hat\sigma\). That threshold sits well below one noise standard deviation, so the residual \(z\)-scores have already settled, and it remains safely above \texttt{float32} rounding noise. A bare threshold such as \(10^{-8}\) depends on the units of the signal and is unreachable in \texttt{float32}. Then run the Tukey finish from the Pseudo-Huber solution with the same stopping rule. On the realistic record, Pseudo-Huber takes \(\val{PhItersP95}\) solves and the Tukey finish takes \(\val{PhItersPTeq}\) further solves. Always warm-start Tukey from the convex fit.
+
+For detection, form \(r=x-b\). A pointwise spike is flagged when \(|r_n|/\hat\sigma\) exceeds \(3\) or \(4\). A bump or an oscillation is scored by the multi-scale window energy \(E(n,L)\) of \eqref{eq:energy}, with a working cut
+\begin{equation}\label{eq:phchecknlp}
+  -\log_{10} p \;>\; 4.
+\end{equation}
+The scan tests many overlapping windows, so this single-window cut is a working default. When \(M\) windows are scored, a Bonferroni adjustment replaces the cut by \(p<10^{-4}/M\), equivalently \(-\log_{10} p > 4+\log_{10} M\). Overlapping windows that clear the cut are merged by taking the union of their sample ranges.
+
+\begin{table}[ht]
+\centering
 \small
-\begin{tabular}{@{}lp{9.4cm}@{}}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llp{8.6cm}@{}}
 \toprule
-Entry & What this chapter does with it \\
+Parameter & Order & Calculation \\
 \midrule
-\(\hat\sigma\) & Unchanged. Equation \eqref{eq:madsigma}, from the raw record, before any fit. \\
-\(\delta\) & Replace \(1.345\,\hat\sigma\) by \(\delta_{\mathrm{PH}}=\val{PhKNinetyFive}\,\hat\sigma\). \\
-\(c\) & Unchanged. \(4.685\,\hat\sigma\), and only after the convex warm start. \\
-\(L_c\), \(\lambda\) & Unchanged. Equation \eqref{eq:Lc}, with the plateau rule \eqref{eq:plateaurule}. \\
-\(h\), \(K\), \(\lambda_{\mathrm{knot}}\) & Unchanged. Equations \eqref{eq:checkh}--\eqref{eq:checklamknot}. \\
-weights & Replace the Huber line by \eqref{eq:phw}. \\
-stopping & Unchanged. \(\|b^{\mathrm{new}}-b\|_\infty<10^{-4}\hat\sigma\), then the Tukey finish. \\
-detection & Unchanged. Equation \eqref{eq:checknlp} on the residual. \\
+\(\hat\sigma\) & 1 & \(\median(|\Delta x|)/(0.6745\sqrt{2})\) \\
+\(\delta_{\mathrm{PH}}\) & 2 & \(\val{PhKNinetyFive}\,\hat\sigma\) \\
+\(c\) & 3 & \(4.685\,\hat\sigma\), used after the Pseudo-Huber warm start \\
+\(L_c\) & 4 & shorter than the tightest background bend; \(\gtrsim 2W\) to \(3W\) \\
+\(\lambda\) & 5 & \((L_c/2\pi)^4\); in \texttt{float32}, switch to P-splines as in \cref{sec:pspline} \\
+\(h\), \(K\) & 6 & \(h\approx L_c/10\); \(K\approx N/h+p\) with \(p=3\) \\
+\(\lambda_{\mathrm{knot}}\) & 7 & \(\lambda_{\mathrm{raw}}/h^3\), with \(\lambda_{\mathrm{raw}}=(L_c/2\pi)^4\) \\
+weights & 8 & \(w_n=1/\sqrt{1+(r_n/\delta_{\mathrm{PH}})^2}\) \\
+iterations, cutoff & 9 & stop when \(\max_n|b^{\mathrm{new}}_n-b_n|<10^{-4}\hat\sigma\); Pseudo-Huber, then Tukey; \(|r_n|/\hat\sigma>3\) or \(4\), or \(-\log_{10}p>4\) \\
 \bottomrule
 \end{tabular}
-\end{center}
+\caption{Parameter-setting checklist for Pseudo-Huber IRLS, in the order the values are chosen. The intuition for each row is in the subsections above. The P-spline rows are used when the solve runs in \texttt{float32}, or whenever a coarse knot grid is preferred.}
+\label{tab:phchecklist}
+\end{table}
 
-\subsection{What changes in the pseudocode}
+\section{Pseudocode and references}\label{sec:phpseudo}
 
-The algorithm box of \cref{sec:pseudo} stands, with two substitutions. Step~3 sets
-\[
-  \delta \leftarrow \val{PhKNinetyFive}\,\hat\sigma
-\]
-instead of \(\delta\leftarrow 1.345\,\hat\sigma\). The Huber loop sets
-\[
-  w_n \leftarrow \bigl(1+(r_n/\delta)^2\bigr)^{-1/2}
-\]
-instead of \(w_n\leftarrow\min(1,\delta/|r_n|)\). There is no test for \(r_n=0\). The Tukey finish, the prefix sums and the chi-squared scores are copied unchanged. In \texttt{float32}, or at a large \(L_c\), the same two substitutions are made inside the P-spline algorithm of \cref{sec:pspline}: the knot system stays \eqref{eq:phps}, and the weight line is the only edit.
+\subsection{Pseudo-Huber IRLS, then a Tukey finish}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: Pseudo-Huber Whittaker background removal and multi-scale residual scoring}]
+\small
+\textbf{Input:} series \(x_0,\dots,x_{N-1}\); cutoff wavelength \(L_c\).\\
+\textbf{Output:} background \(b\), residual \(r\), scale \(\hat\sigma\), scores \(E(n,L)\) and \(p\)-values.
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item First differences: \(\Delta x_n \leftarrow x_{n+1}-x_n\) for \(n=0,\dots,N-2\).
+  \item Noise scale: \(\hat\sigma \leftarrow \median(|\Delta x|) / (0.6745\sqrt{2})\).
+  \item Thresholds: \(\delta_{\mathrm{PH}} \leftarrow \val{PhKNinetyFive}\,\hat\sigma\) and \(c \leftarrow 4.685\,\hat\sigma\).
+  \item Smoothing parameter: \(\lambda \leftarrow (L_c/2\pi)^4\) (or Morozov / robust GCV).
+  \item Build the pentadiagonal bands of \(K=D_2^T D_2\).
+  \item Ordinary start: solve \((I+\lambda K)b=x\) by banded Cholesky.
+  \item Pseudo-Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty=\max_n|b^{\mathrm{new}}_n-b_n|\) falls below \(10^{-4}\hat\sigma\):
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(r\leftarrow x-b\);
+      \item \(w_n\leftarrow\bigl(1+(r_n/\delta_{\mathrm{PH}})^2\bigr)^{-1/2}\);
+      \item solve \((\diag(w)+\lambda K)b^{\mathrm{new}}=w\odot x\) by banded Cholesky;
+      \item \(b\leftarrow b^{\mathrm{new}}\).
+    \end{itemize}
+  \item Tukey finish, warm-started from the Pseudo-Huber solution, same loop with
+    \(w_n\leftarrow(1-(r_n/c)^2)^2\) if \(|r_n|<c\) and \(w_n\leftarrow 0\) otherwise.
+  \item Residual: \(r\leftarrow x-b\).
+  \item Prefix sums: \(S_0\leftarrow 0\) and \(S_m\leftarrow S_{m-1}+(r_{m-1}/\hat\sigma)^2\) for \(m=1,\dots,N\).
+  \item For each dyadic length \(L=1,2,4,\dots\) with \(L\le N\), and each start \(n=0,\dots,N-L\):
+    \(E(n,L)\leftarrow S_{n+L}-S_n\) and \(p(n,L)\leftarrow\mathbb P(\chi^2_L\ge E(n,L))\).
+\end{enumerate}
+\end{tcolorbox}
+
+We use the banded solve of \cref{sec:loss}: form \(A=\diag(w)+\lambda K\), factor \(A=LL^T\) with a three-band lower factor, then forward- and back-substitute. Each solve is \(O(N)\). The prefix-sum scan never rebuilds a window sum from scratch.
+
+\subsection{Pseudo-Huber P-spline IRLS}
+
+When the solve must run in \texttt{float32}, or when \(L_c\) is large enough that \(\kappa(I+\lambda D_2^T D_2)\) approaches \(1/\epsilon_{\mathrm{mach}}\), we replace the sample-by-sample solve by the P-spline system of \cref{sec:pspline}. The knot grid, the design matrix \(B\) and the conversion \(\lambda_{\mathrm{knot}}=\lambda/h^3\) are the ones derived there. The weight line is \eqref{eq:phw}.
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: Pseudo-Huber / Tukey P-spline IRLS}]
+\small
+\textbf{Input:} series \(x_0,\dots,x_{N-1}\); cutoff \(L_c\); knot spacing \(h\); degree \(p=3\).\\
+\textbf{Output:} knot coefficients \(\theta\), background \(b=B\theta\), residual \(r=x-b\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item Build the uniform knots of spacing \(h\), extended by \(p\) intervals past each end of the record.
+  \item Evaluate the cubic design matrix \(B\in\R^{N\times K}\) by Cox--de Boor. Store only the \(p+1\) nonzeros of each row.
+  \item Set \(\lambda_{\mathrm{raw}}\leftarrow(L_c/2\pi)^4\) and \(\lambda_{\mathrm{knot}}\leftarrow\lambda_{\mathrm{raw}}/h^3\).
+  \item Estimate \(\hat\sigma\) from first differences, and set \(\delta_{\mathrm{PH}}\leftarrow \val{PhKNinetyFive}\,\hat\sigma\), \(c\leftarrow 4.685\,\hat\sigma\).
+  \item Ordinary start: solve \((B^T B + \lambda_{\mathrm{knot}} D_2^T D_2)\theta=B^T x\) by banded Cholesky, and set \(b\leftarrow B\theta\).
+  \item Pseudo-Huber IRLS, repeating until \(\|b^{\mathrm{new}}-b\|_\infty\) is below tolerance:
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(r\leftarrow x-B\theta\);
+      \item \(w_n\leftarrow\bigl(1+(r_n/\delta_{\mathrm{PH}})^2\bigr)^{-1/2}\);
+      \item assemble the heptadiagonal matrix \(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\);
+      \item solve \((B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2)\theta^{\mathrm{new}}=B^T W x\) by banded Cholesky;
+      \item \(\theta\leftarrow\theta^{\mathrm{new}}\), \(b\leftarrow B\theta\).
+    \end{itemize}
+  \item Tukey finish, warm-started from the Pseudo-Huber coefficients, same loop with
+    \(w_n\leftarrow(1-(r_n/c)^2)^2\) if \(|r_n|<c\) and \(w_n\leftarrow 0\) otherwise.
+  \item Residual: \(r\leftarrow x-B\theta\).
+\end{enumerate}
+\end{tcolorbox}
+
+Each solve is \(O(K p^2)=O(N/h)\). The weights live on the \(N\) samples; the linear algebra lives on the \(K\) knots. When a flat-top defect of width \(W\) must remain in the residual, choose \(L_c\gtrsim 2W\) to \(3W\) as in \cref{sec:plateau}. At a fixed wide width, a taller plateau is easier for a convex-then-Tukey fit to reject, because the bow saturates while the leftover residual grows with height, as in \cref{sec:plateauheight} and \cref{sec:phplateau}.
 
 \subsection{Where to read more}
 
