@@ -1,5 +1,7 @@
 # Polyphase filter banks: annotated lecture notes
 
+Writing style and repo workflow: see the root [`AGENTS.md`](../AGENTS.md).
+
 Contents
 - `polyphase_notes.pdf`: the compiled notes (not stored in git; attached to the GitHub release)
 - `polyphase_notes.tex`: main file (preamble, boxes, TikZ styles). It inputs:
