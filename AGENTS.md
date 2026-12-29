@@ -1,6 +1,6 @@
 # Agent instructions for mynotes
 
-This file is the durable style and workflow brief for every coding agent that writes or edits these notes. The notes have grown long; later chapters drifted from the original voice. Follow this file, and use `polyphase-filter-banks/` as the tone reference.
+This file is the durable style and workflow brief for every coding agent that writes or edits these notes. The notes have grown long; later chapters drifted from the original voice. Follow this file.
 
 ## Tone
 
@@ -8,13 +8,39 @@ The notes should look like notes that would come out of a tutorial or annotated 
 
 The owner asked: write this in LaTeX, in the form of notes that a lecturer might provide. No "leave this derivation up to the reader". Things spelled out, equations with multiple worked lines. The owner also said: I know math.
 
-The reader is mathematically fluent. Length comes from spelling out steps and explaining intuition, not from explaining basics or padding. Write like a lecturer talking a student through the board: plain, direct prose in full paragraphs, with "we" used naturally. Match `polyphase-filter-banks/sec0_intro.tex` and `sec1_dft1d.tex`.
+The reader is mathematically fluent. Length comes from spelling out steps and explaining intuition, not from explaining basics or padding. Write like a lecturer talking a student through the board: plain, direct prose in full paragraphs, with "we" used naturally.
+
+Voice references, in this order when they disagree on formatting: `polyphase-filter-banks/sec0_intro.tex`, `polyphase-filter-banks/sec1_dft1d.tex`, and the earlier sections of `anomaly-detection/ch1_huber_irls.tex`. The Huber chapter is an acceptable voice reference. Bold lead-ins on its pros-and-cons list are wanted.
+
+The main failure mode is unnatural, AI-sounding language and tone. Formatting is secondary. A page can have subsections and still be tiring to read if every sentence is a flat restatement of a property.
+
+## Lists and lead-ins
+
+Pros and cons, algorithm steps, and a genuine list of cases may be bullets. Start each such item with a bold lead-in, then continue in natural explanatory sentences, as in `anomaly-detection/ch1_huber_irls.tex`:
+
+```latex
+\item \textbf{Smooth everywhere.} The loss is \(C^\infty\) on the whole line, and ...
+```
+
+The bold point makes the item scannable. The sentences after it do the explaining. Do not drop the lead-in and launch straight into sentences. Do not make the lead-in a terse fragment that replaces the explanation.
+
+The surrounding argument stays in paragraphs. Experiment results belong in prose that walks through the numbers, with a table or display where a paragraph would otherwise recite many values. A stack of `\item` lines is the wrong place for those results.
+
+## Paragraphs and sections
+
+Long sections must be split into `\subsection` headings that name the object or the calculation. Each paragraph should make one point, and then stop. No walls of text.
+
+When walking through an experiment, say what we expect, then what we see, then what it means.
 
 ## Do not
 
 These habits showed up as the notes grew, especially in later parts of `anomaly-detection/ch1_huber_irls.tex` and in `anomaly-detection/ch2_charbonnier.tex`.
 
-- Do not replace an explanation with a bold-label bullet list. Pros and cons, algorithm steps, and a genuine list of cases may be bullets. The surrounding argument stays in paragraphs. Experiment results belong in prose that walks through the numbers, not in a stack of `\item` lines.
+- Do not write chains of short, flat declaratives that each restate a property ("Those facts are properties of \(B\) and of \(D_2\). They do not depend on how the diagonal of \(W\) was computed. The line that changes is the sample weight."). Join the thought, or explain why it is true.
+- Do not list "the same \(X\), the same \(Y\), and the same \(Z\)". Name the object once and say what we are doing with it.
+- Do not stack cross-references in place of an explanation. A `\ref` can point back; the sentence still has to say the thing.
+- Do not announce what a script "checks", or what a result "erases". Say what we computed and what came out.
+- Do not close a paragraph with a summarising verdict sentence that restates the paragraph.
 - Do not add "Key takeaway", "In summary", or a `keyresult` / `caution` / `example` box that only restates the paragraph just written. A `keyresult` box is for a boxed formula or a statement the reader will refer back to.
 - Do not signpost: "It is worth noting", "Crucially", "Let's dive in", "This is where X shines", "Reach for it when", "it is tempting to", "The direction is the opposite of the first guess", "The clean-sample weights tell the same story".
 - Do not write punchline contrasts of the form "X, not Y" unless the reader would otherwise mix up two named objects (a Tukey window versus Tukey's biweight). State the fact in a full sentence.
@@ -43,7 +69,7 @@ These habits showed up as the notes grew, especially in later parts of `anomaly-
 
 A living book: a short intro (`ch0_intro.tex`) plus one chapter per method, appended over time. Register a new chapter in `anomaly_detection.tex` and in the folder README.
 
-Every chapter opens with why and when to use this method (the target scenario), together with pros and cons: only 1D? slow? iterative? needs assumptions?
+Every chapter opens with why and when to use this method (the target scenario), together with pros and cons: only 1D? slow? iterative? needs assumptions? Write the pros and cons as a list with a bold lead-in on each item.
 
 A variant (Charbonnier as a variant of Huber) is its own chapter. It may be shorter: do not repeat shared concepts; point to the relevant earlier sections and equations with `\ref`. Any equation that changes (the loss, its derivative, the weights) must be re-derived in full. Discuss how the variant behaves on earlier topics (P-splines and `float32`, flat-top plateau anomalies).
 
@@ -57,7 +83,7 @@ Worked examples show all steps. When a modern solver (LAPACK / SciPy) computes t
 
 ### `polyphase-filter-banks/`
 
-The original reference for tone. When in doubt, match this folder.
+The original reference for tone. When in doubt, match this folder, or the earlier sections of `anomaly-detection/ch1_huber_irls.tex`.
 
 ## Repo workflow
 
