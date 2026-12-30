@@ -5,7 +5,8 @@ Run from the scripts/ directory:  python3 make_all.py [--no-selftest]
 import subprocess, sys, os
 here = os.path.dirname(os.path.abspath(__file__))
 steps = ['ex1_length4.py', 'ex2_realistic.py', 'ex3_pspline.py', 'ex4_plateau.py',
-         'ex5_plateau_height.py', 'ex6_charbonnier.py', 'fig_all.py']
+         'ex5_plateau_height.py', 'ex6_charbonnier.py', 'ex7_cheap_filters.py',
+         'fig_all.py']
 if '--no-selftest' not in sys.argv:
     steps = ['selftest.py'] + steps
 for s in steps:
