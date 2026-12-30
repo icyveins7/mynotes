@@ -3,8 +3,10 @@
 
 Every number, table and figure in the cheap-filter section of Chapter 2 is
 written here. Window lengths are odd. Ends use a truncated window.
-The 'best' length of a cheap filter is the odd L that minimises RMSE against
-the true background; that scan uses b* and is therefore an oracle choice.
+The primary cheap-filter window is the practical rule L = 2W+1, with W the
+width of the widest anomaly. The same length is used for the moving average,
+so the two filters are compared on one window. An oracle scan over L, which
+minimises RMSE against the true background, is retained only as an upper bound.
 """
 import numpy as np
 import matplotlib
@@ -79,22 +81,30 @@ def scan_filter(x, bg, filt, lengths):
     return best_L, best_e, best_b, curve
 
 
-def fit_bundle(x, bg, lengths=None):
+def fit_bundle(x, bg, W, lengths=None):
     if lengths is None:
         lengths = odd_range(SCAN_LO, SCAN_HI)
     irls = irls_pair(x)
     Lm, em, bm, curve_m = scan_filter(x, bg, running_median, lengths)
     La, ea, ba, curve_a = scan_filter(x, bg, moving_average, lengths)
+    Lrule = 2 * int(W) + 1
+    bm_rule = running_median(x, Lrule)
+    ba_rule = moving_average(x, Lrule)
     return dict(
         irls=irls, Lm=Lm, em=em, bm=bm, curve_m=curve_m,
         La=La, ea=ea, ba=ba, curve_a=curve_a,
+        Lrule=Lrule, bm_rule=bm_rule, ba_rule=ba_rule,
+        em_rule=rmse(bm_rule, bg), ea_rule=rmse(ba_rule, bg),
         rmse_h=rmse(irls['b_h'], bg), rmse_t=rmse(irls['b_t'], bg),
     )
 
 
 def add_fit_macros(mac, tag, bundle, bg, centres):
+    mac.add(f'Chp{tag}RuleL', str(bundle['Lrule']))
     mac.add(f'Chp{tag}MedL', str(bundle['Lm']))
     mac.add(f'Chp{tag}AvgL', str(bundle['La']))
+    mac.add(f'Chp{tag}RmseMedRule', r(bundle['em_rule'], 4))
+    mac.add(f'Chp{tag}RmseAvgRule', r(bundle['ea_rule'], 4))
     mac.add(f'Chp{tag}RmseMed', r(bundle['em'], 4))
     mac.add(f'Chp{tag}RmseAvg', r(bundle['ea'], 4))
     mac.add(f'Chp{tag}RmseHuber', r(bundle['rmse_h'], 4))
@@ -104,6 +114,8 @@ def add_fit_macros(mac, tag, bundle, bg, centres):
     mac.add(f'Chp{tag}C', r(bundle['irls']['c'], 4))
     for i, c0 in enumerate(centres):
         suf = '' if len(centres) == 1 else str(i + 1)
+        mac.add(f'Chp{tag}PullMedRule{suf}', r(bundle['bm_rule'][c0] - bg[c0], 3))
+        mac.add(f'Chp{tag}PullAvgRule{suf}', r(bundle['ba_rule'][c0] - bg[c0], 3))
         mac.add(f'Chp{tag}PullMed{suf}', r(bundle['bm'][c0] - bg[c0], 3))
         mac.add(f'Chp{tag}PullAvg{suf}', r(bundle['ba'][c0] - bg[c0], 3))
         mac.add(f'Chp{tag}PullHuber{suf}', r(bundle['irls']['b_h'][c0] - bg[c0], 3))
@@ -117,8 +129,8 @@ def plot_comparison(path, n, x, bg, bundle, title, vlines=(), xlim=None, ylim=No
     fig, ax = plt.subplots(5, 1, figsize=(6.4, 7.6), sharex=True)
     rows = [
         (None, None, 'raw record and true background'),
-        (bundle['ba'], 'C0', rf'moving average, best $L={bundle["La"]}$'),
-        (bundle['bm'], 'C1', rf'running median, best $L={bundle["Lm"]}$'),
+        (bundle['ba_rule'], 'C0', rf'moving average, $L={bundle["Lrule"]}=2W+1$'),
+        (bundle['bm_rule'], 'C1', rf'running median, $L={bundle["Lrule"]}=2W+1$'),
         (b_h, 'C3', 'Huber IRLS'),
         (b_t, 'C2', r'Huber$\to$Tukey'),
     ]
@@ -262,7 +274,7 @@ plt.close(fig)
 # linear-trend edge bias, no noise, slope matching the edge example
 slope = 0.012
 bg_line = 1.0 + slope * n
-L_edge = 41
+L_edge = 2 * 17 + 1  # rule length of the edge example, W = 17
 med_line = running_median(bg_line, L_edge)
 avg_line = moving_average(bg_line, L_edge)
 mac.add('ChpLineSlope', r(slope, 3))
@@ -291,15 +303,12 @@ noise_a = rng.normal(0.0, SIGMA, size=N)
 Wa, Aa, ca = 19, 1.20, trough
 anom_a = rectangle(n, ca, Wa, Aa)
 xa = bg_ex2 + noise_a + anom_a
-bun_a = fit_bundle(xa, bg_ex2)
+bun_a = fit_bundle(xa, bg_ex2, Wa)
 mac.add('ChpCurvedW', str(Wa))
 mac.add('ChpCurvedA', r(Aa, 2))
 mac.add('ChpCurvedCentre', str(ca))
 mac.add('ChpCurvedTwoW', str(2 * Wa + 1))
 add_fit_macros(mac, 'Curved', bun_a, bg_ex2, [ca])
-# median RMSE at the 2W+1 rule, for comparison with the oracle best L
-mac.add('ChpCurvedRmseMedRule', r(rmse(running_median(xa, 2 * Wa + 1), bg_ex2), 4))
-mac.add('ChpCurvedPullMedRule', r(running_median(xa, 2 * Wa + 1)[ca] - bg_ex2[ca], 3))
 plot_comparison(
     f'{FIG}/fig_cheap_curved.pdf', n, xa, bg_ex2, bun_a,
     title='',
@@ -318,7 +327,7 @@ c1 = 210
 c2 = c1 + Wb + gap
 anom_b = rectangle(n, c1, Wb, Ab) + rectangle(n, c2, Wb, Ab)
 xb = bg_ex2 + noise_b + anom_b
-bun_b = fit_bundle(xb, bg_ex2)
+bun_b = fit_bundle(xb, bg_ex2, Wb)
 span = (c2 + Wb // 2) - (c1 - Wb // 2) + 1
 mac.add('ChpClustW', str(Wb))
 mac.add('ChpClustA', r(Ab, 2))
@@ -329,11 +338,8 @@ mac.add('ChpClustSpan', str(span))
 mac.add('ChpClustTwoW', str(2 * Wb + 1))
 add_fit_macros(mac, 'Clust', bun_b, bg_ex2, [c1, c2])
 # a window of length 2W+1 centred on the first plateau
-L_rule_b = 2 * Wb + 1
-med_rule_b = running_median(xb, L_rule_b)
-mac.add('ChpClustRmseMedRule', r(rmse(med_rule_b, bg_ex2), 4))
-mac.add('ChpClustPullMedRuleOne', r(med_rule_b[c1] - bg_ex2[c1], 3))
-mac.add('ChpClustPullMedRuleTwo', r(med_rule_b[c2] - bg_ex2[c2], 3))
+L_rule_b = bun_b['Lrule']
+med_rule_b = bun_b['bm_rule']
 half_rule = L_rule_b // 2
 win = slice(c1 - half_rule, c1 + half_rule + 1)
 n_anom_win = int(np.sum(anom_b[win] > 0))
@@ -359,7 +365,7 @@ bg_c = 1.0 + slope * n
 Wc, Ac, cc = 17, 1.40, 12
 anom_c = rectangle(n, cc, Wc, Ac)
 xc = bg_c + noise_c + anom_c
-bun_c = fit_bundle(xc, bg_c, lengths=odd_range(5, 161))
+bun_c = fit_bundle(xc, bg_c, Wc, lengths=odd_range(5, 161))
 mac.add('ChpEdgeW', str(Wc))
 mac.add('ChpEdgeA', r(Ac, 2))
 mac.add('ChpEdgeCentre', str(cc))
@@ -368,13 +374,16 @@ mac.add('ChpEdgeSlope', r(slope, 3))
 add_fit_macros(mac, 'Edge', bun_c, bg_c, [cc])
 left = slice(0, 40)
 interior_c = slice(80, 560)
-mac.add('ChpEdgeRmseMedLeft', r(rmse(bun_c['bm'][left], bg_c[left]), 4))
-mac.add('ChpEdgeRmseAvgLeft', r(rmse(bun_c['ba'][left], bg_c[left]), 4))
+mac.add('ChpEdgeRmseMedLeft', r(rmse(bun_c['bm_rule'][left], bg_c[left]), 4))
+mac.add('ChpEdgeRmseAvgLeft', r(rmse(bun_c['ba_rule'][left], bg_c[left]), 4))
+mac.add('ChpEdgeRmseMedOracleLeft', r(rmse(bun_c['bm'][left], bg_c[left]), 4))
 mac.add('ChpEdgeRmseHuberLeft', r(rmse(bun_c['irls']['b_h'][left], bg_c[left]), 4))
 mac.add('ChpEdgeRmseTukeyLeft', r(rmse(bun_c['irls']['b_t'][left], bg_c[left]), 4))
-mac.add('ChpEdgeRmseMedInt', r(rmse(bun_c['bm'][interior_c], bg_c[interior_c]), 4))
+mac.add('ChpEdgeRmseMedInt', r(rmse(bun_c['bm_rule'][interior_c], bg_c[interior_c]), 4))
+mac.add('ChpEdgeRmseAvgInt', r(rmse(bun_c['ba_rule'][interior_c], bg_c[interior_c]), 4))
+mac.add('ChpEdgeRmseHuberInt', r(rmse(bun_c['irls']['b_h'][interior_c], bg_c[interior_c]), 4))
 mac.add('ChpEdgeRmseTukeyInt', r(rmse(bun_c['irls']['b_t'][interior_c], bg_c[interior_c]), 4))
-mac.add('ChpEdgeMed0', r(bun_c['bm'][0], 3))
+mac.add('ChpEdgeMed0', r(bun_c['bm_rule'][0], 3))
 mac.add('ChpEdgeBg0', r(bg_c[0], 3))
 plot_comparison(
     f'{FIG}/fig_cheap_edge.pdf', n, xc, bg_c, bun_c,
@@ -394,14 +403,12 @@ Wd, Ad, cd = 31, 1.20, 250
 anom_d = rectangle(n, cd, Wd, Ad)
 xd = bg_ex2 + noise_d + anom_d
 lengths_d = odd_range(11, 181)
-bun_d = fit_bundle(xd, bg_ex2, lengths=lengths_d)
+bun_d = fit_bundle(xd, bg_ex2, Wd, lengths=lengths_d)
 mac.add('ChpWideW', str(Wd))
 mac.add('ChpWideA', r(Ad, 2))
 mac.add('ChpWideCentre', str(cd))
 mac.add('ChpWideTwoW', str(2 * Wd + 1))
 add_fit_macros(mac, 'Wide', bun_d, bg_ex2, [cd])
-mac.add('ChpWideRmseMedRule', r(rmse(running_median(xd, 2 * Wd + 1), bg_ex2), 4))
-mac.add('ChpWidePullMedRule', r(running_median(xd, 2 * Wd + 1)[cd] - bg_ex2[cd], 3))
 # RMSE at L = W and at a long window
 Lw = Wd if Wd % 2 else Wd + 1
 mac.add('ChpWideRmseMedW', r(rmse(running_median(xd, Lw), bg_ex2), 4))
@@ -427,14 +434,18 @@ ax.axhline(bun_d['rmse_t'], color='C2', lw=1.15, label=r'Huber$\to$Tukey')
 ax.axhline(bun_d['rmse_h'], color='C3', lw=1.0, ls='--', label='Huber IRLS')
 ax.axvline(Wd, color='0.5', lw=0.7, ls=':')
 ax.axvline(2 * Wd + 1, color='0.5', lw=0.7, ls=':')
+ax.plot([bun_d['Lrule']], [bun_d['em_rule']], 'C1', marker='s', ms=5,
+        label=rf'median at $L={bun_d["Lrule"]}=2W+1$')
+ax.plot([bun_d['Lm']], [bun_d['em']], 'C1', marker='o', ms=5, mfc='none',
+        label=rf'oracle median, $L={bun_d["Lm"]}$')
+ax.set_xlabel('window length $L$')
+ax.set_ylabel(r'background RMSE against $b^\star$')
+ax.set_ylim(0.03, 0.48)
 ymin, ymax = ax.get_ylim()
 ax.text(Wd + 1.5, ymax - 0.02, r'$L=W$', fontsize=7, color='0.35', va='top')
 ax.text(2 * Wd + 3, ymax - 0.02, r'$L=2W+1$', fontsize=7, color='0.35', va='top')
-ax.plot([bun_d['Lm']], [bun_d['em']], 'C1', marker='o', ms=5)
-ax.set_xlabel('window length $L$')
-ax.set_ylabel(r'background RMSE against $b^\star$')
 ax.set_title(rf'wide plateau $W={Wd}$: cheap-filter error versus window length', fontsize=9)
-ax.legend(fontsize=7, loc='upper right')
+ax.legend(fontsize=6.4, loc='upper right')
 fig.tight_layout()
 fig.savefig(f'{FIG}/fig_cheap_wide_scan.pdf')
 plt.close(fig)
@@ -446,7 +457,7 @@ rows = [
     '$L$ & median RMSE & average RMSE & median pull & average pull\\\\',
     '\\midrule',
 ]
-for L in [Lw, 2 * Wd + 1, bun_d['Lm'], 91, 121]:
+for L in [Lw, bun_d['Lrule'], bun_d['Lm'], 91, 121]:
     med = running_median(xd, L)
     avg = moving_average(xd, L)
     rows.append(
@@ -465,25 +476,34 @@ bg_f = 2.0 + 0.15 * np.sin(2 * np.pi * n / 500.0)
 cf, Af = 320, 1.55
 xf = bg_f + noise_f
 xf[cf] += Af
-bun_f = fit_bundle(xf, bg_f, lengths=odd_range(5, 121))
+Wf = 1
+bun_f = fit_bundle(xf, bg_f, Wf, lengths=odd_range(3, 121))
+mac.add('ChpFairW', str(Wf))
 mac.add('ChpFairCentre', str(cf))
 mac.add('ChpFairA', r(Af, 2))
 mac.add('ChpFairAmp', r(0.15, 2))
 mac.add('ChpFairPeriod', '500')
 add_fit_macros(mac, 'Fair', bun_f, bg_f, [cf])
-mac.add('ChpFairRmseMedRule', r(rmse(running_median(xf, 11), bg_f), 4))
-mac.add('ChpFairAvgLeak', r(Af / bun_f['La'], 4))
+mac.add('ChpFairAvgLeak', r(Af / bun_f['Lrule'], 4))
+mac.add('ChpFairAvgLeakOracle', r(Af / bun_f['La'], 4))
+# a longer window that still rejects an isolated spike, for the noise discussion
+mac.add('ChpFairLlong', '11')
+mac.add('ChpFairRmseMedLong', r(rmse(running_median(xf, 11), bg_f), 4))
+mac.add('ChpFairRmseAvgLong', r(rmse(moving_average(xf, 11), bg_f), 4))
 fig, ax = plt.subplots(figsize=(6.4, 2.8))
 ax.plot(n, xf, color='0.75', lw=0.5, label='raw $x$')
 ax.plot(n, bg_f, 'k', lw=1.05, label=r'true background $b^\star$')
-ax.plot(n, bun_f['ba'], 'C0', lw=1.05, label=rf'average, $L={bun_f["La"]}$')
-ax.plot(n, bun_f['bm'], 'C1', lw=1.05, label=rf'median, $L={bun_f["Lm"]}$')
+ax.plot(n, bun_f['ba_rule'], 'C0', lw=1.05,
+        label=rf'average, $L={bun_f["Lrule"]}=2W+1$')
+ax.plot(n, bun_f['bm_rule'], 'C1', lw=1.05,
+        label=rf'median, $L={bun_f["Lrule"]}=2W+1$')
+ax.plot(n, bun_f['irls']['b_h'], 'C3', lw=1.05, label='Huber IRLS')
 ax.plot(n, bun_f['irls']['b_t'], 'C2', lw=1.15, label=r'Huber$\to$Tukey')
 ax.axvline(cf, color='0.85', lw=0.6, zorder=0)
 ax.set_xlabel('$n$')
 ax.set_ylabel('amplitude')
 ax.set_ylim(1.45, 3.7)
-ax.legend(fontsize=6.5, loc='upper right', ncol=3)
+ax.legend(fontsize=6.2, loc='upper right', ncol=3)
 fig.tight_layout()
 fig.savefig(f'{FIG}/fig_cheap_fair.pdf')
 plt.close(fig)
@@ -492,19 +512,20 @@ plt.close(fig)
 # Summary table
 # ---------------------------------------------------------------------------
 def summary_row(name, bun):
-    return (f'{name} & ${bun["La"]}$ & ${r(bun["ea"], 4)}$ & ${bun["Lm"]}$ & '
-            f'${r(bun["em"], 4)}$ & ${r(bun["rmse_h"], 4)}$ & ${r(bun["rmse_t"], 4)}$\\\\')
+    return (f'{name} & ${bun["Lrule"]}$ & ${r(bun["ea_rule"], 4)}$ & '
+            f'${r(bun["em_rule"], 4)}$ & ${r(bun["em"], 4)}$ & '
+            f'${r(bun["rmse_h"], 4)}$ & ${r(bun["rmse_t"], 4)}$\\\\')
 
 rows = [
     '\\begin{tabular}{lcccccc}',
     '\\toprule',
-    'record & avg.\\ $L$ & avg.\\ RMSE & med.\\ $L$ & med.\\ RMSE & Huber RMSE & Tukey RMSE\\\\',
+    'record & $L$ & avg. & median & oracle med. & Huber & Tukey\\\\',
     '\\midrule',
     summary_row('curved trough', bun_a),
     summary_row('two nearby plateaus', bun_b),
     summary_row('slope and edge', bun_c),
     summary_row('wide plateau', bun_d),
-    summary_row('slow background, spike', bun_f),
+    summary_row('isolated spike', bun_f),
     '\\bottomrule',
     '\\end{tabular}\n',
 ]
@@ -531,16 +552,17 @@ mac.save()
 
 print('toy centre medians',
       [float(running_median(x_toy, L)[ctoy]) for L in toy_Ls])
-print('curved best L avg/med', bun_a['La'], bun_a['Lm'],
-      'RMSE avg/med/H/T', bun_a['ea'], bun_a['em'], bun_a['rmse_h'], bun_a['rmse_t'])
-print('cluster best L avg/med', bun_b['La'], bun_b['Lm'],
-      'RMSE avg/med/H/T', bun_b['ea'], bun_b['em'], bun_b['rmse_h'], bun_b['rmse_t'])
-print('edge best L avg/med', bun_c['La'], bun_c['Lm'],
-      'RMSE avg/med/H/T', bun_c['ea'], bun_c['em'], bun_c['rmse_h'], bun_c['rmse_t'])
-print('wide best L avg/med', bun_d['La'], bun_d['Lm'],
-      'RMSE avg/med/H/T', bun_d['ea'], bun_d['em'], bun_d['rmse_h'], bun_d['rmse_t'])
-print('fair best L avg/med', bun_f['La'], bun_f['Lm'],
-      'RMSE avg/med/H/T', bun_f['ea'], bun_f['em'], bun_f['rmse_h'], bun_f['rmse_t'])
+def report(name, bun):
+    print(name, 'rule L', bun['Lrule'],
+          'RMSE avg/med', bun['ea_rule'], bun['em_rule'],
+          'oracle med L/RMSE', bun['Lm'], bun['em'],
+          'H/T', bun['rmse_h'], bun['rmse_t'])
+
+report('curved', bun_a)
+report('cluster', bun_b)
+report('edge', bun_c)
+report('wide', bun_d)
+report('fair', bun_f)
 print('trough', trough, 'bg', bg_ex2[trough])
 print('cluster span', span, 'anom in 2W+1 window at c1', n_anom_win,
       'centres', c1, c2)
