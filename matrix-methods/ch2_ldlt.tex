@@ -1,0 +1,1298 @@
+\chapter{\texorpdfstring{\(LDL^T\)}{LDL transpose} Factorization}\label{ch:ldlt}
+
+A symmetric positive definite matrix can be factored as \(A=LDL^T\), with \(L\) unit lower triangular and \(D\) diagonal. Preliminary Reading obtained that factorisation from Gaussian elimination, and Chapter~1 absorbed \(D^{1/2}\) into \(L\) to produce Cholesky. Here the pivots stay in \(D\). The recurrences take no square root. The triangular solves have unit diagonal, so they never divide by an entry of \(L\). A narrow band stays a narrow band. Those three facts matter most when the half-bandwidth is small: a pentadiagonal Whittaker system, often stored in \texttt{float32}, spends a handful of arithmetic operations on each column, and the columns form one dependency chain.
+
+The derivation starts from the product \(LDL^T\), writes the recurrences entry by entry, and then specialises them to a band. Shared facts about SPD matrices, triangular solves, and banded storage are recalled by pointing at the earlier sections; every formula that changes is derived again.
+
+\section{When to use \texorpdfstring{\(LDL^T\)}{LDL transpose}, and the pros and cons}\label{sec:whenldlt}
+
+\subsection{Target scenario}
+
+Use \(LDL^T\) when \(A\in\R^{n\times n}\) is symmetric positive definite and one of the following is required.
+\begin{itemize}
+  \item Solve \(Ax=b\), or solve \(AX=B\) for several right-hand sides, by computing \(L\) and \(D\) once and then running a unit forward sweep, a diagonal scaling, and a unit backward sweep.
+  \item Factor a narrow-band SPD matrix, especially a tridiagonal or pentadiagonal system, in a loop where a square root on every column sits on the critical path.
+  \item Evaluate the log-determinant
+    \begin{equation}\label{eq:ldltlogdet}
+      \log\det A
+      \;=\;
+      \sum_{i=1}^{n} \log D_{ii},
+    \end{equation}
+    which follows from \(\det L=1\) and \(\det D=\prod_i D_{ii}\).
+  \item Draw a correlated Gaussian sample. If \(z\sim\mathcal N(0,I)\) and \(A=LDL^T\), then \(x=\mu+L D^{1/2}z\) has mean \(\mu\) and covariance \(A\).
+  \item Test whether a symmetric matrix is SPD: attempt the factorisation, and declare failure at the first non-positive pivot \(D_{jj}\).
+\end{itemize}
+The Whittaker matrix \(W+\lambda D_2^T D_2\) of the anomaly-detection notes is the pentadiagonal case. Each IRLS iteration rebuilds that matrix and solves one right-hand side, often in single precision.
+
+\subsection{Pros, in concrete terms}
+
+\begin{itemize}
+  \item \textbf{No square roots.} Every diagonal step produces the pivot \(D_{jj}\) itself. The Cholesky formulae of \cref{sec:entry} take one square root per column; the recurrences below take none.
+  \item \textbf{Unit triangular solves.} Forward substitution for \(Ly=b\) and backward substitution for \(L^T x=z\) never divide by a diagonal entry, because \(L_{ii}=1\). The only divisions in the solve sit on the diagonal scaling \(Dz=y\).
+  \item \textbf{The same leading flop count as Cholesky.} Dense \(LDL^T\) costs \(\tfrac13 n^3\) flops in the leading term, derived in \cref{sec:ldltflops}. The extra multiplies that form \(L_{jk}D_k\) are lower order.
+  \item \textbf{Banded structure is preserved.} If \(A\) has half-bandwidth \(p\), then \(L\) has half-bandwidth \(p\), with zero fill-in outside the band. For pentadiagonal systems the factorisation is \(O(n)\).
+  \item \textbf{Clean failure.} If \(A\) is not SPD, the algorithm stops at the first pivot \(D_{jj}\) that is not positive. There is no silent continuation with a meaningless factor.
+\end{itemize}
+
+\subsection{Cons, in concrete terms}
+
+\begin{itemize}
+  \item \textbf{The unpivoted algorithm needs an SPD matrix.} A non-positive pivot stops the factorisation. Symmetric indefinite matrices need the pivoted factorisation sketched in \cref{sec:bunchkaufman}.
+  \item \textbf{A division remains on every column.} Forming the subdiagonal entries of column \(j\) divides by \(D_{jj}\). The square root is gone, and that division remains; on a narrow band it sits on the same dependency chain.
+  \item \textbf{Two arrays, unless they share storage.} One stores the strict lower triangle of \(L\) and the diagonal of \(D\). Packed band storage of \cref{sec:ldltbandstore} puts \(D\) on the diagonal row and the subdiagonals of \(L\) below it.
+  \item \textbf{Dense blocked libraries already hide the square roots.} LAPACK \texttt{dpotrf} spends most of its time in BLAS-3 updates, as \cref{sec:modern} explains. The square-root saving is concentrated on narrow bands, where there is no large trailing matrix to occupy the floating-point units.
+\end{itemize}
+
+\begin{caution}[symmetry is not optional]
+The same warning as in Chapter~1 applies. A routine that reads one triangle of a slightly nonsymmetric array will silently ignore the other triangle. Form \(A\) so that it is symmetric by construction, or average \(A\) with \(A^T\) before factoring.
+\end{caution}
+
+\section{Relation to Cholesky}\label{sec:ldltchol}
+
+\subsection{\texorpdfstring{The bridge \(L_{\mathrm{chol}}=L D^{1/2}\)}{The bridge L chol = L D to the half}}
+
+Chapter~1 started from \(A=LDL^T\) and absorbed the square root of \(D\). We reverse that identification. Let \(A=LDL^T\) with \(L\) unit lower triangular and \(D_{ii}>0\), and define
+\begin{equation}\label{eq:ldlthalf}
+  D^{1/2}
+  \;:=\;
+  \diag\bigl(\sqrt{D_{11}},\dots,\sqrt{D_{nn}}\bigr).
+\end{equation}
+Then
+\begin{align}
+  A
+  &= L D L^T
+  = L\, D^{1/2} D^{1/2}\, L^T
+  = \bigl(L D^{1/2}\bigr)\bigl(L D^{1/2}\bigr)^T.
+  \label{eq:ldltabsorb}
+\end{align}
+The matrix \(L_{\mathrm{chol}}:=L D^{1/2}\) is lower triangular, and its diagonal is
+\begin{equation}\label{eq:lcholdiag}
+  (L_{\mathrm{chol}})_{ii}
+  \;=\;
+  L_{ii}\sqrt{D_{ii}}
+  \;=\;
+  \sqrt{D_{ii}},
+\end{equation}
+which is positive. Uniqueness of the Cholesky factor, \cref{prop:exist}, therefore gives
+\begin{equation}\label{eq:ldltbridge}
+  L_{\mathrm{chol}}
+  \;=\;
+  L D^{1/2}.
+\end{equation}
+Column \(j\) of \(L_{\mathrm{chol}}\) is column \(j\) of \(L\), scaled by \(\sqrt{D_{jj}}\). In particular the Cholesky diagonal is the square root of the \(LDL^T\) pivot.
+
+\begin{keyresult}[the reverse bridge]
+If \(A=LDL^T\) with \(L\) unit lower triangular and \(D>0\), the Cholesky factor is \(L_{\mathrm{chol}}=L D^{1/2}\). Equivalently, \(L_{ij}=(L_{\mathrm{chol}})_{ij}/(L_{\mathrm{chol}})_{jj}\) and \(D_{jj}=(L_{\mathrm{chol}})_{jj}^2\).
+\end{keyresult}
+
+\subsection{What is stored}
+
+Cholesky stores one triangle whose diagonal carries \(\sqrt{D_{ii}}\). The \(LDL^T\) factorisation stores the same triangle with ones on the diagonal, together with the \(n\) pivots \(D_{ii}\). In packed form the ones need not be written: the diagonal slots hold \(D\), and the strict subdiagonals hold \(L\).
+
+\subsection{\texorpdfstring{The \(4\times 4\) matrix of the worked example, both ways}{The 4x4 matrix of the worked example, both ways}}
+
+The matrix of \cref{sec:ldltex4} has \(LDL^T\) pivots \(D_{ii}\in\{\val{ExThreeD1},\val{ExThreeD2},\val{ExThreeD3},\val{ExThreeD4}\}\). The Cholesky diagonal is therefore
+\[
+  \bigl(\val{ExThreeSqrtD1},\;
+  \val{ExThreeSqrtD2},\;
+  \val{ExThreeSqrtD3},\;
+  \val{ExThreeSqrtD4}\bigr),
+\]
+and the full Cholesky factor is
+\[
+  L_{\mathrm{chol}}
+  \;=\;
+  \input{generated/ex3_Lchol.tex}.
+\]
+The generating script reports that \(L D^{1/2}\) agrees with this factor to rounding error. The \(LDL^T\) arrays themselves have integer entries, which is why the worked example below can write every arithmetic step as an integer.
+
+\section{Entry-by-entry derivation from \texorpdfstring{\(A=LDL^T\)}{A = L D L transpose}}\label{sec:ldltentry}
+
+\subsection{\texorpdfstring{The product formula for \((LDL^T)_{ij}\)}{The product formula for (L D L transpose) ij}}
+
+Let \(L\) be unit lower triangular, so \(L_{ii}=1\) and \(L_{ik}=0\) for \(k>i\), and let \(D=\diag(D_{11},\dots,D_{nn})\). The product \(DL^T\) has entries \((DL^T)_{kj}=D_{kk} L_{jk}\), because \((L^T)_{kj}=L_{jk}\). Therefore
+\begin{equation}\label{eq:ldltprod}
+  A_{ij}
+  \;=\;
+  (LDL^T)_{ij}
+  \;=\;
+  \sum_{k=1}^{n} L_{ik} (DL^T)_{kj}
+  \;=\;
+  \sum_{k=1}^{n} L_{ik} D_{kk} L_{jk}.
+\end{equation}
+The summand vanishes unless \(k\le i\) and \(k\le j\). Hence
+\begin{equation}\label{eq:ldltmin}
+  A_{ij}
+  \;=\;
+  \sum_{k=1}^{\min(i,j)} L_{ik} D_{kk} L_{jk}.
+\end{equation}
+The upper triangle repeats the lower triangle, so it is enough to impose \eqref{eq:ldltmin} for \(i\ge j\).
+
+\subsection{\texorpdfstring{Multiplying out a \(3\times 3\) factor}{Multiplying out a 3x3 factor}}
+
+Write
+\[
+  L
+  \;=\;
+  \begin{bmatrix}
+    1 & 0 & 0 \\
+    L_{21} & 1 & 0 \\
+    L_{31} & L_{32} & 1
+  \end{bmatrix},
+  \qquad
+  D
+  \;=\;
+  \diag(D_{11},D_{22},D_{33}).
+\]
+The six independent entries of \(LDL^T\) are
+\begin{align}
+  A_{11} &= D_{11}, \label{eq:ldlta11}\\
+  A_{21} &= L_{21} D_{11}, \label{eq:ldlta21}\\
+  A_{22} &= L_{21}^2 D_{11} + D_{22}, \label{eq:ldlta22}\\
+  A_{31} &= L_{31} D_{11}, \label{eq:ldlta31}\\
+  A_{32} &= L_{31} D_{11} L_{21} + L_{32} D_{22}, \label{eq:ldlta32}\\
+  A_{33} &= L_{31}^2 D_{11} + L_{32}^2 D_{22} + D_{33}. \label{eq:ldlta33}
+\end{align}
+Each line is \eqref{eq:ldltmin} with the upper limit written out, and with \(L_{kk}=1\) used on the last term of each diagonal equation.
+
+\subsection{\texorpdfstring{Multiplying out a \(4\times 4\) factor}{Multiplying out a 4x4 factor}}
+
+The same expansion one size larger is
+\begin{align}
+  A_{11} &= D_{11}, \notag\\
+  A_{21} &= L_{21} D_{11}, \notag\\
+  A_{22} &= L_{21}^2 D_{11} + D_{22}, \notag\\
+  A_{31} &= L_{31} D_{11}, \notag\\
+  A_{32} &= L_{31} D_{11} L_{21} + L_{32} D_{22}, \notag\\
+  A_{33} &= L_{31}^2 D_{11} + L_{32}^2 D_{22} + D_{33}, \notag\\
+  A_{41} &= L_{41} D_{11}, \notag\\
+  A_{42} &= L_{41} D_{11} L_{21} + L_{42} D_{22}, \notag\\
+  A_{43} &= L_{41} D_{11} L_{31} + L_{42} D_{22} L_{32} + L_{43} D_{33}, \notag\\
+  A_{44} &= L_{41}^2 D_{11} + L_{42}^2 D_{22} + L_{43}^2 D_{33} + D_{44}.
+  \label{eq:ldlta4}
+\end{align}
+The pattern matches the Cholesky expansion of \eqref{eq:a4}, with two changes: the diagonal of \(L\) contributes the constant \(1\), and each earlier column \(k\) contributes a factor \(D_{kk}\).
+
+\subsection{The diagonal formula}
+
+Fix a column index \(j\), and assume columns \(1,\dots,j-1\) of \(L\) and the pivots \(D_{11},\dots,D_{j-1,j-1}\) are already known. The diagonal identity \eqref{eq:ldltmin} with \(i=j\) reads
+\begin{equation}\label{eq:ldltajj}
+  A_{jj}
+  \;=\;
+  \sum_{k=1}^{j} L_{jk} D_{kk} L_{jk}
+  \;=\;
+  \sum_{k=1}^{j-1} L_{jk}^2 D_{kk}
+  \;+\;
+  D_{jj},
+\end{equation}
+where the last step used \(L_{jj}=1\). Isolate the unknown pivot:
+\begin{equation}\label{eq:ldltdjj}
+  D_{jj}
+  \;=\;
+  A_{jj} - \sum_{k=1}^{j-1} L_{jk}^2 D_{kk}.
+\end{equation}
+For \(j=1\) the sum is empty and \(D_{11}=A_{11}\). There is no square root.
+
+\subsection{The subdiagonal formula}
+
+Now fix \(i>j\). The identity \eqref{eq:ldltmin} reads
+\begin{equation}\label{eq:ldaltaij}
+  A_{ij}
+  \;=\;
+  \sum_{k=1}^{j} L_{ik} D_{kk} L_{jk}
+  \;=\;
+  \sum_{k=1}^{j-1} L_{ik} D_{kk} L_{jk}
+  \;+\;
+  L_{ij} D_{jj},
+\end{equation}
+where the last term used \(L_{jj}=1\). Isolate the unknown entry \(L_{ij}\):
+\begin{align}
+  L_{ij} D_{jj}
+  &= A_{ij} - \sum_{k=1}^{j-1} L_{ik} D_{kk} L_{jk}, \notag\\
+  L_{ij}
+  &= \frac{1}{D_{jj}}\Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} D_{kk} L_{jk}\Biggr).
+  \label{eq:ldltlij}
+\end{align}
+The division is legitimate as soon as \(D_{jj}\neq 0\). For an SPD matrix the pivot is positive, as the next subsection records.
+
+\begin{keyresult}[\(LDL^T\) formulae]
+If \(A=LDL^T\) with \(L\) unit lower triangular, then
+\[
+  D_{jj}
+  \;=\;
+  A_{jj} - \sum_{k=1}^{j-1} L_{jk}^2 D_{kk},
+  \qquad
+  L_{ij}
+  \;=\;
+  \frac{1}{D_{jj}}\Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} D_{kk} L_{jk}\Biggr)
+  \quad(i>j).
+\]
+\end{keyresult}
+
+\subsection{Why the pivot is positive for SPD matrices}
+
+Preliminary Reading already showed that \(A=LDL^T\) with \(A\) SPD forces \(D_{ii}>0\), by the quadratic-form argument around \eqref{eq:dpos}. The same conclusion follows from the Cholesky bridge: \(D_{jj}=(L_{\mathrm{chol}})_{jj}^2\), and the Cholesky diagonal is positive by \cref{prop:exist}. After \(j-1\) successful columns, \(D_{jj}\) is the trailing diagonal entry of the Schur complement of the leading principal submatrix, which is SPD by \cref{prop:schurspd}. The formulae can therefore be executed without leaving the reals, and without meeting a zero divisor.
+
+\subsection{Column by column}
+
+The ordering that matches Cholesky--Crout computes one column at a time. For \(j=1,\dots,n\):
+\begin{enumerate}
+  \item compute \(D_{jj}\) from \eqref{eq:ldltdjj};
+  \item compute \(L_{ij}\) from \eqref{eq:ldltlij} for every \(i=j+1,\dots,n\).
+\end{enumerate}
+Column \(j\) uses only columns \(1,\dots,j-1\). A row-by-row ordering exists as well, analogous to Cholesky--Banachiewicz; it performs the same arithmetic in a different sequence.
+
+\subsection{\texorpdfstring{Precomputing \(v_k=L_{jk}D_{kk}\)}{Precomputing v k = L jk D kk}}
+
+The subdiagonal formula \eqref{eq:ldltlij} contains the product \(L_{ik} D_{kk} L_{jk}\). Written that way, each term of the inner product costs two multiplications. The factor \(L_{jk} D_{kk}\) does not depend on the row index \(i\). Compute it once per column:
+\begin{equation}\label{eq:vk}
+  v_k
+  \;:=\;
+  L_{jk} D_{kk},
+  \qquad k=1,\dots,j-1.
+\end{equation}
+The diagonal formula becomes
+\begin{equation}\label{eq:ldltdjjv}
+  D_{jj}
+  \;=\;
+  A_{jj} - \sum_{k=1}^{j-1} L_{jk} v_k,
+\end{equation}
+and the subdiagonal formula becomes
+\begin{equation}\label{eq:ldltlijv}
+  L_{ij}
+  \;=\;
+  \frac{1}{D_{jj}}\Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} v_k\Biggr).
+\end{equation}
+The vector \(v\) is formed with \(j-1\) multiplications and is then reused for the diagonal and for every subdiagonal entry of the column. Without this reuse, each of the \(n-j+1\) inner products would multiply by \(D_{kk}\) again.
+
+\begin{intuition}[the pivot scales the finished column]
+The product \(L_{jk}D_{kk}\) is the contribution of column \(k\) to row \(j\) of \(LD\). Once that scaled row of \(L\) is in hand, every update of column \(j\) is an ordinary inner product against \(v\).
+\end{intuition}
+
+\section{Exact flop count of dense \texorpdfstring{\(LDL^T\)}{LDL transpose}}\label{sec:ldltflops}
+
+\subsection{Flops in column \texorpdfstring{\(j\)}{j}}
+
+Count every multiplication, addition, division and square root as one flop, as in \cref{sec:cholflops}. In column \(j\), using the products \(v_k\):
+\begin{itemize}
+  \item forming \(v_k=L_{jk}D_{kk}\) for \(k=1,\dots,j-1\) costs \(j-1\) multiplications;
+  \item the diagonal formula \eqref{eq:ldltdjjv} costs \(j-1\) multiplications and \(j-1\) subtractions;
+  \item each of the \(n-j\) subdiagonal formulae \eqref{eq:ldltlijv} costs \(j-1\) multiplications, \(j-1\) subtractions and one division.
+\end{itemize}
+Column \(j\) therefore costs
+\begin{equation}\label{eq:ldltcolflops}
+  3(j-1) + (n-j)(2j-1)
+\end{equation}
+flops, of which none is a square root and \(n-j\) are divisions.
+
+\subsection{Summing over columns}
+
+The exact total is the sum of \eqref{eq:ldltcolflops} from \(j=1\) to \(n\). For \(n=4\) the generating script reports \(\val{ExThreeLdltFourFlops}\) flops, against \(\val{ExThreeCholFourFlops}\) for Cholesky. For \(n=100\) the two counts are \(\val{ExThreeLdltHundredFlops}\) and \(\val{ExThreeCholHundredFlops}\); for \(n=1000\) they are \(\val{ExThreeLdltThousandFlops}\) and \(\val{ExThreeCholThousandFlops}\). The leading term of both sums is \(\tfrac13 n^3\): the extra \(j-1\) multiplications that form \(v\) contribute \(\sum_j(j-1)=n(n-1)/2\) flops, which is \(O(n^2)\).
+
+\subsection{Square roots and divisions}
+
+Dense Cholesky takes \(n\) square roots and \(n(n-1)/2\) divisions. Dense \(LDL^T\) takes no square roots and the same \(n(n-1)/2\) divisions, one for each strictly lower-triangular entry of \(L\). For \(n=1000\) those counts are \(\val{ExThreeCholThousandSqrts}\) square roots and \(\val{ExThreeCholThousandDivs}\) divisions in Cholesky, against \(\val{ExThreeLdltThousandSqrts}\) square roots and \(\val{ExThreeLdltThousandDivs}\) divisions in \(LDL^T\). The arithmetic volume barely changes. What changes is which operations sit on the critical path, which is the subject of \cref{sec:ldltlatency}.
+
+\section{The three-step solve}\label{sec:ldltsolve}
+
+\subsection{\texorpdfstring{From \(A=LDL^T\) to three triangular or diagonal systems}{From A = L D L transpose to three systems}}
+
+Substitute the factorisation into \(Ax=b\):
+\begin{equation}\label{eq:ldltsolveassoc}
+  Ax
+  \;=\;
+  (LDL^T)x
+  \;=\;
+  L\bigl(D(L^T x)\bigr)
+  \;=\;
+  b.
+\end{equation}
+Give the innermost product a temporary name,
+\begin{equation}\label{eq:ldltz}
+  z \;:=\; L^T x,
+\end{equation}
+and give the next product a temporary name,
+\begin{equation}\label{eq:ldlty}
+  y \;:=\; D z.
+\end{equation}
+The original system has become the three equations
+\begin{equation}\label{eq:ldltthreestep}
+  Ly \;=\; b,
+  \qquad
+  Dz \;=\; y,
+  \qquad
+  L^T x \;=\; z.
+\end{equation}
+If those three solves succeed, then
+\begin{align}
+  Ax
+  &= L D L^T x
+  = L D z
+  = L y
+  = b.
+  \label{eq:ldltsolvecheck}
+\end{align}
+
+\subsection{\texorpdfstring{Step 1: unit forward substitution \(Ly=b\)}{Step 1: unit forward substitution Ly = b}}
+
+The matrix \(L\) is unit lower triangular, so the forward formula \eqref{eq:forward} loses its division:
+\begin{equation}\label{eq:ldltfwd}
+  y_i
+  \;=\;
+  b_i - \sum_{j=1}^{i-1} L_{ij} y_j,
+  \qquad i=1,\dots,n.
+\end{equation}
+The empty sum for \(i=1\) gives \(y_1=b_1\).
+
+\subsection{\texorpdfstring{Step 2: diagonal scaling \(Dz=y\)}{Step 2: diagonal scaling Dz = y}}
+
+The matrix \(D\) is diagonal, so
+\begin{equation}\label{eq:ldltdiagsolve}
+  z_i
+  \;=\;
+  \frac{y_i}{D_{ii}},
+  \qquad i=1,\dots,n.
+\end{equation}
+This is \(n\) independent divisions.
+
+\subsection{\texorpdfstring{Step 3: unit backward substitution \(L^T x=z\)}{Step 3: unit backward substitution L transpose x = z}}
+
+The matrix \(L^T\) is unit upper triangular, so the backward formula \eqref{eq:backward} likewise loses its division:
+\begin{equation}\label{eq:ldltbwd}
+  x_i
+  \;=\;
+  z_i - \sum_{j=i+1}^{n} L_{ji} x_j,
+  \qquad i=n,\dots,1.
+\end{equation}
+
+\begin{keyresult}[\(LDL^T\) three-step solve]
+If \(A=LDL^T\) with \(L\) unit lower triangular and \(D_{ii}\neq 0\), the unique solution of \(Ax=b\) is obtained by solving \(Ly=b\), then \(Dz=y\), then \(L^T x=z\).
+\end{keyresult}
+
+\subsection{\texorpdfstring{Storing \(1/D_{ii}\) replaces divisions by multiplications}{Storing 1/D ii replaces divisions by multiplications}}
+
+A division has a longer latency than a multiplication on current CPUs, a point made quantitative in \cref{sec:ldltlatency}. After the factorisation, replace each pivot by its reciprocal:
+\begin{equation}\label{eq:invd}
+  D_{ii}
+  \;\leftarrow\;
+  \frac{1}{D_{ii}}.
+\end{equation}
+The diagonal solve \eqref{eq:ldltdiagsolve} then becomes
+\begin{equation}\label{eq:ldltmulscale}
+  z_i
+  \;=\;
+  y_i\, D_{ii},
+\end{equation}
+with the overwritten \(D_{ii}\) now holding the reciprocal. The same replacement can be made during the factorisation: after \(D_{jj}\) has been tested for positivity, store \(1/D_{jj}\) and write
+\[
+  L_{ij}
+  \;=\;
+  \Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} v_k\Biggr) D_{jj}.
+\]
+Forming the reciprocal costs one division-like operation per column. Every later use of that pivot, both in the remaining subdiagonal entries of the column and in the solve, is then a multiplication. On a pentadiagonal matrix each pivot is used twice in the factorisation, so one reciprocal and two multiplications replace two divisions.
+
+The mathematical convention of these notes keeps \(D_{ii}\) as the pivot, so that \(D_{ii}>0\) is the SPD test and \(\log\det A=\sum_i\log D_{ii}\) is immediate. The reciprocal is a storage convention for the solver, chosen because multiplication is cheaper than division. It does not change the factorisation.
+
+\subsection{Flop count of the three-step solve}
+
+Row \(i\) of the unit forward sweep costs \(i-1\) multiplications and \(i-1\) subtractions, hence \(2(i-1)\) flops. Summing over \(i\) gives \(n(n-1)\) flops. The unit backward sweep has the same count. The diagonal scaling costs \(n\) divisions, or \(n\) multiplications if \(1/D\) is stored. The three-step solve therefore costs
+\begin{equation}\label{eq:ldltsolveflops}
+  2n(n-1)+n
+  \;=\;
+  2n^2-n
+\end{equation}
+flops. A Cholesky solve costs \(2n^2\) flops, because each triangular sweep divides by \(L_{ii}\). For \(n=4\) the two solve counts are \(\val{ExThreeLdltSolveFourFlops}\) and \(\val{ExThreeCholSolveFourFlops}\); for \(n=100\) they are \(\val{ExThreeLdltSolveHundredFlops}\) and \(\val{ExThreeCholSolveHundredFlops}\).
+
+\section{Worked \texorpdfstring{\(4\times 4\)}{4x4} example}\label{sec:ldltex4}
+
+\begin{example}[integer \(LDL^T\) factor with \(D\neq I\), then a full solve]
+The matrix
+\[
+  A
+  \;=\;
+  \input{generated/ex3_A.tex}
+\]
+is SPD: its eigenvalues are \(\val{ExThreeEig1}\), \(\val{ExThreeEig2}\), \(\val{ExThreeEig3}\) and \(\val{ExThreeEig4}\), and its leading principal minors are \(\val{ExThreeMinor1}\), \(\val{ExThreeMinor2}\), \(\val{ExThreeMinor3}\) and \(\val{ExThreeMinor4}\). The right-hand side is \(b=(\val{ExThreeB1},\val{ExThreeB2},\val{ExThreeB3},\val{ExThreeB4})^T\). The factorisation and the solve are written out entry by entry below. The factors \(L\) and \(D\) have integer entries, and the diagonal of \(D\) is \((\val{ExThreeD1},\val{ExThreeD2},\val{ExThreeD3},\val{ExThreeD4})\), so every arithmetic step below is an integer calculation with a non-trivial diagonal factor.
+\end{example}
+
+\subsection{Column 1}
+
+The first pivot has an empty sum:
+\[
+  D_{11}
+  \;=\;
+  A_{11}
+  \;=\;
+  \val{ExThreeA11}.
+\]
+The three subdiagonal entries of column~1 are divisions by \(D_{11}\):
+\begin{align*}
+  L_{21} &= A_{21}/D_{11} = \val{ExThreeA21}/\val{ExThreeD1} = \val{ExThreeL21},\\
+  L_{31} &= A_{31}/D_{11} = \val{ExThreeA31}/\val{ExThreeD1} = \val{ExThreeL31},\\
+  L_{41} &= A_{41}/D_{11} = \val{ExThreeA41}/\val{ExThreeD1} = \val{ExThreeL41}.
+\end{align*}
+
+\subsection{Column 2}
+
+The scaled entry of row~2 is
+\[
+  v_1
+  \;=\;
+  L_{21} D_{11}
+  \;=\;
+  \val{ExThreeL21}\cdot\val{ExThreeD1}
+  \;=\;
+  \val{ExThreeVTwentyOne}.
+\]
+The second pivot is
+\begin{align*}
+  D_{22}
+  &= A_{22} - L_{21} v_1
+  = \val{ExThreeA22} - \val{ExThreeL21}\cdot\val{ExThreeVTwentyOne}
+  = \val{ExThreeA22} - \val{ExThreeVTwentyOne}
+  = \val{ExThreeD2}.
+\end{align*}
+The two remaining entries of column~2 are
+\begin{align*}
+  L_{32}
+  &= \frac{A_{32} - L_{31} v_1}{D_{22}}
+  = \frac{\val{ExThreeA32} - \val{ExThreeL31}\cdot\val{ExThreeVTwentyOne}}{\val{ExThreeD2}}
+  = \frac{\val{ExThreeL32num}}{\val{ExThreeD2}}
+  = \val{ExThreeL32},\\[4pt]
+  L_{42}
+  &= \frac{A_{42} - L_{41} v_1}{D_{22}}
+  = \frac{\val{ExThreeA42} - \val{ExThreeL41}\cdot\val{ExThreeVTwentyOne}}{\val{ExThreeD2}}
+  = \frac{\val{ExThreeL42num}}{\val{ExThreeD2}}
+  = \val{ExThreeL42}.
+\end{align*}
+
+\subsection{Column 3}
+
+The two scaled entries of row~3 are
+\begin{align*}
+  v_1
+  &= L_{31} D_{11}
+  = \val{ExThreeL31}\cdot\val{ExThreeD1}
+  = \val{ExThreeVThirtyOne},\\
+  v_2
+  &= L_{32} D_{22}
+  = \val{ExThreeL32}\cdot\val{ExThreeD2}
+  = \val{ExThreeVThirtyTwo}.
+\end{align*}
+The third pivot is
+\begin{align*}
+  D_{33}
+  &= A_{33} - L_{31} v_1 - L_{32} v_2
+  = \val{ExThreeA33} - \val{ExThreeL31}\cdot\val{ExThreeVThirtyOne} - \val{ExThreeL32}\cdot\val{ExThreeVThirtyTwo}
+  = \val{ExThreeA33} - 8 - 3
+  = \val{ExThreeD3}.
+\end{align*}
+The last subdiagonal entry is
+\begin{align*}
+  L_{43}
+  &= \frac{A_{43} - L_{41} v_1 - L_{42} v_2}{D_{33}}
+  = \frac{\val{ExThreeA43} - \val{ExThreeL41}\cdot\val{ExThreeVThirtyOne} - \val{ExThreeL42}\cdot\val{ExThreeVThirtyTwo}}{\val{ExThreeD3}}
+  = \frac{\val{ExThreeL43num}}{\val{ExThreeD3}}
+  = \val{ExThreeL43}.
+\end{align*}
+
+\subsection{Column 4}
+
+The three scaled entries of row~4 are
+\begin{align*}
+  v_1
+  &= L_{41} D_{11}
+  = \val{ExThreeL41}\cdot\val{ExThreeD1}
+  = \val{ExThreeVFortyOne},\\
+  v_2
+  &= L_{42} D_{22}
+  = \val{ExThreeL42}\cdot\val{ExThreeD2}
+  = \val{ExThreeVFortyTwo},\\
+  v_3
+  &= L_{43} D_{33}
+  = \val{ExThreeL43}\cdot\val{ExThreeD3}
+  = \val{ExThreeVFortyThree}.
+\end{align*}
+The last pivot is
+\begin{align*}
+  D_{44}
+  &= A_{44} - L_{41} v_1 - L_{42} v_2 - L_{43} v_3\\
+  &= \val{ExThreeA44} - \val{ExThreeL41}\cdot\val{ExThreeVFortyOne} - \val{ExThreeL42}\cdot\val{ExThreeVFortyTwo} - \val{ExThreeL43}\cdot\val{ExThreeVFortyThree}
+  = \val{ExThreeA44} - 2 - 3 - 4
+  = \val{ExThreeD4}.
+\end{align*}
+The completed factors are
+\[
+  L
+  \;=\;
+  \input{generated/ex3_L.tex},
+  \qquad
+  D
+  \;=\;
+  \input{generated/ex3_D.tex}.
+\]
+
+\subsection{Reconstruction check \texorpdfstring{\(LDL^T=A\)}{L D L transpose = A}}
+
+The independent products are
+\begin{align*}
+  (LDL^T)_{11} &= D_{11} = \val{ExThreeRecon11},\\
+  (LDL^T)_{21} &= L_{21} D_{11} = \val{ExThreeL21}\cdot\val{ExThreeD1} = \val{ExThreeRecon21},\\
+  (LDL^T)_{22} &= L_{21}^2 D_{11} + D_{22} = \val{ExThreeL21}^2\cdot\val{ExThreeD1} + \val{ExThreeD2} = \val{ExThreeRecon22},\\
+  (LDL^T)_{31} &= L_{31} D_{11} = \val{ExThreeL31}\cdot\val{ExThreeD1} = \val{ExThreeRecon31},\\
+  (LDL^T)_{32} &= L_{31} D_{11} L_{21} + L_{32} D_{22}
+  = \val{ExThreeL31}\cdot\val{ExThreeD1}\cdot\val{ExThreeL21} + \val{ExThreeL32}\cdot\val{ExThreeD2}
+  = \val{ExThreeRecon32},\\
+  (LDL^T)_{33} &= L_{31}^2 D_{11} + L_{32}^2 D_{22} + D_{33}
+  = \val{ExThreeL31}^2\cdot\val{ExThreeD1} + \val{ExThreeL32}^2\cdot\val{ExThreeD2} + \val{ExThreeD3}
+  = \val{ExThreeRecon33},\\
+  (LDL^T)_{41} &= L_{41} D_{11} = \val{ExThreeL41}\cdot\val{ExThreeD1} = \val{ExThreeRecon41},\\
+  (LDL^T)_{42} &= L_{41} D_{11} L_{21} + L_{42} D_{22}
+  = \val{ExThreeL41}\cdot\val{ExThreeD1}\cdot\val{ExThreeL21} + \val{ExThreeL42}\cdot\val{ExThreeD2}
+  = \val{ExThreeRecon42},\\
+  (LDL^T)_{43} &= L_{41} D_{11} L_{31} + L_{42} D_{22} L_{32} + L_{43} D_{33}\\
+  &= \val{ExThreeL41}\cdot\val{ExThreeD1}\cdot\val{ExThreeL31} + \val{ExThreeL42}\cdot\val{ExThreeD2}\cdot\val{ExThreeL32} + \val{ExThreeL43}\cdot\val{ExThreeD3}
+  = \val{ExThreeRecon43},\\
+  (LDL^T)_{44} &= L_{41}^2 D_{11} + L_{42}^2 D_{22} + L_{43}^2 D_{33} + D_{44}\\
+  &= \val{ExThreeL41}^2\cdot\val{ExThreeD1} + \val{ExThreeL42}^2\cdot\val{ExThreeD2} + \val{ExThreeL43}^2\cdot\val{ExThreeD3} + \val{ExThreeD4}
+  = \val{ExThreeRecon44}.
+\end{align*}
+Every entry matches \(A\). The determinant is \(\det A=\prod_i D_{ii}=\val{ExThreeDet}\), and \(\log\det A=\val{ExThreeLogdet}\).
+
+\subsection{\texorpdfstring{Unit forward substitution \(Ly=b\), every step}{Unit forward substitution Ly = b, every step}}
+
+\begin{align*}
+  y_1
+  &= b_1
+  = \val{ExThreeB1},\\[4pt]
+  y_2
+  &= b_2 - L_{21} y_1
+  = \val{ExThreeB2} - \val{ExThreeL21}\cdot\val{ExThreeY1}
+  = \val{ExThreeFwdY2},\\[4pt]
+  y_3
+  &= b_3 - L_{31} y_1 - L_{32} y_2
+  = \val{ExThreeB3} - \val{ExThreeL31}\cdot\val{ExThreeY1} - \val{ExThreeL32}\cdot\val{ExThreeY2}
+  = \val{ExThreeFwdY3},\\[4pt]
+  y_4
+  &= b_4 - L_{41} y_1 - L_{42} y_2 - L_{43} y_3\\
+  &= \val{ExThreeB4} - \val{ExThreeL41}\cdot\val{ExThreeY1} - \val{ExThreeL42}\cdot\val{ExThreeY2} - \val{ExThreeL43}\cdot\val{ExThreeY3}
+  = \val{ExThreeFwdY4}.
+\end{align*}
+Thus \(y=(\val{ExThreeY1},\val{ExThreeY2},\val{ExThreeY3},\val{ExThreeY4})^T\).
+
+\subsection{\texorpdfstring{Diagonal scaling \(Dz=y\), every step}{Diagonal scaling Dz = y, every step}}
+
+\begin{align*}
+  z_1 &= y_1/D_{11} = \val{ExThreeY1}/\val{ExThreeD1} = \val{ExThreeZ1},\\
+  z_2 &= y_2/D_{22} = \val{ExThreeY2}/\val{ExThreeD2} = \val{ExThreeZ2},\\
+  z_3 &= y_3/D_{33} = \val{ExThreeY3}/\val{ExThreeD3} = \val{ExThreeZ3},\\
+  z_4 &= y_4/D_{44} = \val{ExThreeY4}/\val{ExThreeD4} = \val{ExThreeZ4}.
+\end{align*}
+Thus \(z=(\val{ExThreeZ1},\val{ExThreeZ2},\val{ExThreeZ3},\val{ExThreeZ4})^T\). Equivalently, one may multiply by the reciprocals \(1/D_{ii}\), which here are \(\val{ExThreeInvD1}\), \(\val{ExThreeInvD2}\), \(\val{ExThreeInvD3}\) and \(\val{ExThreeInvD4}\).
+
+\subsection{\texorpdfstring{Unit backward substitution \(L^T x=z\), every step}{Unit backward substitution L transpose x = z, every step}}
+
+The upper-triangular factor is
+\[
+  L^T
+  \;=\;
+  \input{generated/ex3_LT.tex}.
+\]
+The four steps are
+\begin{align*}
+  x_4
+  &= z_4
+  = \val{ExThreeZ4},\\[4pt]
+  x_3
+  &= z_3 - L_{43} x_4
+  = \val{ExThreeZ3} - \val{ExThreeL43}\cdot\val{ExThreeX4}
+  = \val{ExThreeBwdX3},\\[4pt]
+  x_2
+  &= z_2 - L_{32} x_3 - L_{42} x_4
+  = \val{ExThreeZ2} - \val{ExThreeL32}\cdot\val{ExThreeX3} - \val{ExThreeL42}\cdot\val{ExThreeX4}
+  = \val{ExThreeBwdX2},\\[4pt]
+  x_1
+  &= z_1 - L_{21} x_2 - L_{31} x_3 - L_{41} x_4\\
+  &= \val{ExThreeZ1} - \val{ExThreeL21}\cdot\val{ExThreeX2} - \val{ExThreeL31}\cdot\val{ExThreeX3} - \val{ExThreeL41}\cdot\val{ExThreeX4}
+  = \val{ExThreeBwdX1}.
+\end{align*}
+Thus \(x=(\val{ExThreeX1},\val{ExThreeX2},\val{ExThreeX3},\val{ExThreeX4})^T\).
+
+\subsection{Verification \texorpdfstring{\(Ax=b\)}{Ax = b}}
+
+Multiplying the original matrix by the computed solution recovers the right-hand side exactly:
+\[
+  Ax
+  \;=\;
+  \begin{bmatrix}
+    \val{ExThreeAx1} \\ \val{ExThreeAx2} \\ \val{ExThreeAx3} \\ \val{ExThreeAx4}
+  \end{bmatrix}
+  \;=\;
+  b.
+\]
+The residual reported by the generating script is \(\val{ExThreeResid}\).
+
+\section{Banded \texorpdfstring{\(LDL^T\)}{LDL transpose}}\label{sec:ldltbanded}
+
+\subsection{Half-bandwidth, and zero fill-in}
+
+The half-bandwidth \(p\) is the integer of \eqref{eq:bandwidth}: \(A_{ij}=0\) whenever \(|i-j|>p\). The Cholesky argument of \cref{prop:bandfill} used only the triangular recurrence, so the same induction applies here.
+
+\begin{proposition}\label{prop:ldltbandfill}
+If \(A\) is SPD with half-bandwidth \(p\), and \(A=LDL^T\) is its \(LDL^T\) factorisation, then \(L_{ij}=0\) whenever \(i-j>p\).
+\end{proposition}
+
+\begin{proof}
+Proceed by induction on the column index \(j\). For \(j=1\), the formula \(L_{i1}=A_{i1}/D_{11}\) and the bandwidth hypothesis give \(L_{i1}=0\) for every \(i>1+p\).
+
+Assume columns \(1,\dots,j-1\) of \(L\) vanish below the band. Fix \(i>j+p\). The subdiagonal formula is
+\[
+  L_{ij}
+  \;=\;
+  \frac{1}{D_{jj}}\Biggl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} v_k\Biggr),
+\]
+with \(v_k=L_{jk}D_{kk}\). The entry \(A_{ij}\) is zero because \(i-j>p\). For each \(k\le j-1\), one has \(i-k=(i-j)+(j-k)>p\), so the inductive hypothesis gives \(L_{ik}=0\). Every term in the sum therefore vanishes, and \(L_{ij}=0\).
+\end{proof}
+
+The diagonal formula for \(D_{jj}\) only needs the previous \(p\) entries of row \(j\):
+\begin{equation}\label{eq:ldltbanddiag}
+  D_{jj}
+  \;=\;
+  A_{jj} - \sum_{k=\max(1,j-p)}^{j-1} L_{jk} v_k,
+  \qquad
+  v_k \;=\; L_{jk} D_{kk}.
+\end{equation}
+Banded \(LDL^T\) therefore never writes, and never reads, an entry outside the band.
+
+\subsection{The truncated loop}
+
+In column \(j\), the products \(v_k\) are formed only for \(k=\max(1,j-p),\dots,j-1\). The subdiagonal loop runs only to \(i=\min(n,j+p)\), and each inner product starts at \(k=\max(1,i-p)\):
+\begin{equation}\label{eq:ldltbandlij}
+  L_{ij}
+  \;=\;
+  \frac{1}{D_{jj}}\Biggl(
+    A_{ij} - \sum_{k=\max(1,\,i-p)}^{j-1} L_{ik} v_k
+  \Biggr),
+  \qquad i=j+1,\dots,\min(n,j+p).
+\end{equation}
+Entries \(L_{ij}\) with \(i-j>p\) are never written and remain zero.
+
+\subsection{\texorpdfstring{Compact banded storage}{Compact banded storage}}\label{sec:ldltbandstore}
+
+The packed layout of \eqref{eq:bandpack} applies here, with one change of contents. The array has shape \((p+1)\times n\). Row \(1\) holds the pivots \(D_{jj}\). Row \(2\) holds the first subdiagonal of \(L\), and row \(p+1\) holds the \(p\)-th subdiagonal of \(L\). The ones on the diagonal of \(L\) are implicit. For the pentadiagonal factor of the worked example below, \(p=2\), the packed array is the \(3\times 6\) matrix
+\[
+  \begin{bmatrix}
+    D_{11} & D_{22} & D_{33} & D_{44} & D_{55} & D_{66} \\
+    L_{21} & L_{32} & L_{43} & L_{54} & L_{65} & 0 \\
+    L_{31} & L_{42} & L_{53} & L_{64} & 0 & 0
+  \end{bmatrix}
+  \;=\;
+  \input{generated/ex3_Lpband.tex}.
+\]
+A few entries of the map, written out:
+\begin{align*}
+  D_{11} &= \val{ExThreePband11},\\
+  L_{21} &= \val{ExThreePband21},\\
+  L_{31} &= \val{ExThreePband31},\\
+  D_{44} &= \val{ExThreePband14},\\
+  L_{65} &= \val{ExThreePband25}.
+\end{align*}
+The trailing zeros are the unused slots: there is no \(L_{76}\) or \(L_{86}\). Storage is \((p+1)n=O(np)\) numbers.
+
+\subsection{\texorpdfstring{Exact flop count \(O(np^2)\)}{Exact flop count O(n p squared)}}
+
+In an interior column, row \(j\) has \(p\) previous band entries, so forming \(v\) and \(D_{jj}\) costs \(O(p)\) flops. Each of the \(p\) subdiagonal entries has an inner product of length at most \(p-1\), hence \(O(p)\) flops. Column \(j\) therefore costs \(O(p^2)\) flops, and the whole factorisation costs \(O(np^2)\) flops, the same asymptotic count as banded Cholesky in \eqref{eq:bandflops}. The subsequent banded unit sweeps cost \(O(np)\) flops.
+
+For a pentadiagonal matrix the constant is small enough to write down. An interior column of banded Cholesky costs \(\val{ExThreeCholPtwoColFlops}\) flops, including one square root and \(\val{ExThreeCholPtwoColDivs}\) divisions. An interior column of banded \(LDL^T\) costs \(\val{ExThreeLdltPtwoColFlops}\) flops, including no square root and \(\val{ExThreeLdltPtwoColDivs}\) divisions. The extra flop is the formation of \(v\). For \(n=\val{ExThreeBandN}\) and \(p=\val{ExThreeBandP}\), the full banded factorisations cost \(\val{ExThreeCholBandSixFlops}\) and \(\val{ExThreeLdltBandSixFlops}\) flops. For \(n=1000\) and \(p=2\) they cost \(\val{ExThreeCholBandThousandFlops}\) and \(\val{ExThreeLdltBandThousandFlops}\) flops.
+
+\subsection{\texorpdfstring{Pentadiagonal specialisation, with the steps unrolled}{Pentadiagonal specialisation, with the steps unrolled}}\label{sec:pentaunroll}
+
+Set \(p=2\). Write \(e_j:=L_{j+1,j}\) for the first subdiagonal and \(f_j:=L_{j+2,j}\) for the second subdiagonal. For an interior column \(j\ge 3\) with \(j+2\le n\), the truncated recurrences become four scalar steps.
+
+The two scaled entries of row \(j\) are
+\begin{align}
+  v_{j-2}
+  &= f_{j-2} D_{j-2,j-2}
+  = L_{j,j-2} D_{j-2,j-2}, \label{eq:pentav2}\\
+  v_{j-1}
+  &= e_{j-1} D_{j-1,j-1}
+  = L_{j,j-1} D_{j-1,j-1}. \label{eq:pentav1}
+\end{align}
+The pivot is
+\begin{equation}\label{eq:pentadj}
+  D_{jj}
+  \;=\;
+  A_{jj} - L_{j,j-2} v_{j-2} - L_{j,j-1} v_{j-1}.
+\end{equation}
+The first subdiagonal entry uses the one overlapping earlier column that lies inside the band of row \(j+1\):
+\begin{equation}\label{eq:pentae}
+  e_j
+  \;=\;
+  L_{j+1,j}
+  \;=\;
+  \frac{A_{j+1,j} - L_{j+1,j-1} v_{j-1}}{D_{jj}}.
+\end{equation}
+The second subdiagonal entry has an empty inner product, because \(i-p=j\) when \(i=j+2\):
+\begin{equation}\label{eq:pentaf}
+  f_j
+  \;=\;
+  L_{j+2,j}
+  \;=\;
+  \frac{A_{j+2,j}}{D_{jj}}.
+\end{equation}
+Near the top of the matrix the missing neighbours are simply omitted: column \(1\) has no \(v\), and column \(2\) has only \(v_1\). Near the bottom, \(e_j\) is omitted when \(j=n\) and \(f_j\) is omitted when \(j\ge n-1\).
+
+The critical path of column \(j\) runs through \(D_{jj}\) and then through \(e_j\). The next column needs \(e_j=L_{j+1,j}\) in its own pivot formula. The second subdiagonal \(f_j\) is required only when column \(j+2\) begins, so the division that forms \(f_j\) can proceed alongside the division that forms \(e_j\).
+
+\begin{keyresult}[unrolled pentadiagonal \(LDL^T\)]
+For half-bandwidth \(2\), column \(j\) is the four steps \eqref{eq:pentav2}--\eqref{eq:pentaf}, with missing neighbours omitted at the ends of the matrix. The second subdiagonal of \(L\) is \(A_{j+2,j}/D_{jj}\).
+\end{keyresult}
+
+\subsection{A small pentadiagonal worked example}
+
+\begin{example}[integer pentadiagonal \(LDL^T\) factor]
+The \(6\times 6\) matrix
+\[
+  A
+  \;=\;
+  \input{generated/ex3_Ap.tex}
+\]
+is SPD and pentadiagonal. Its \(LDL^T\) factors, computed by the unrolled formulae, are
+\[
+  L
+  \;=\;
+  \input{generated/ex3_Lp.tex},
+  \qquad
+  D
+  \;=\;
+  \diag(\val{ExThreeDp1},\val{ExThreeDp2},\val{ExThreeDp3},\val{ExThreeDp4},\val{ExThreeDp5},\val{ExThreeDp6}).
+\]
+Every entry of \(L\) below the second subdiagonal is zero, and every subdiagonal entry of \(L\) equals \(1\). The six columns are written out below.
+\end{example}
+
+\subsubsection{Column 1}
+
+\[
+  D_{11}
+  \;=\;
+  A_{11}
+  \;=\;
+  \val{ExThreePD1}.
+\]
+The two band entries of column~1 are
+\begin{align*}
+  L_{21} &= A_{21}/D_{11} = \val{ExThreeAp21}/\val{ExThreePD1} = \val{ExThreePL21},\\
+  L_{31} &= A_{31}/D_{11} = \val{ExThreeAp31}/\val{ExThreePD1} = \val{ExThreePL31}.
+\end{align*}
+
+\subsubsection{Column 2}
+
+Only the neighbour \(k=1\) is present:
+\[
+  v_1
+  \;=\;
+  L_{21} D_{11}
+  \;=\;
+  \val{ExThreeLp21}\cdot\val{ExThreePD1}
+  \;=\;
+  \val{ExThreePv21}.
+\]
+The pivot is
+\[
+  D_{22}
+  \;=\;
+  A_{22} - L_{21} v_1
+  \;=\;
+  \val{ExThreeAp22} - \val{ExThreeLp21}\cdot\val{ExThreePv21}
+  \;=\;
+  \val{ExThreePD2}.
+\]
+The two band entries of column~2 are
+\begin{align*}
+  L_{32}
+  &= \frac{A_{32} - L_{31} v_1}{D_{22}}
+  = \frac{\val{ExThreeAp32} - \val{ExThreeLp31}\cdot\val{ExThreePv21}}{\val{ExThreePD2}}
+  = \frac{\val{ExThreePL32num}}{\val{ExThreePD2}}
+  = \val{ExThreePL32},\\[4pt]
+  L_{42}
+  &= A_{42}/D_{22}
+  = \val{ExThreeAp42}/\val{ExThreePD2}
+  = \val{ExThreePL42}.
+\end{align*}
+
+\subsubsection{Column 3}
+
+The two scaled entries of row~3 are
+\begin{align*}
+  v_1 &= L_{31} D_{11} = \val{ExThreeLp31}\cdot\val{ExThreePD1} = \val{ExThreePv31},\\
+  v_2 &= L_{32} D_{22} = \val{ExThreeLp32}\cdot\val{ExThreePD2} = \val{ExThreePv32}.
+\end{align*}
+The pivot is
+\begin{align*}
+  D_{33}
+  &= A_{33} - L_{31} v_1 - L_{32} v_2
+  = \val{ExThreeAp33} - \val{ExThreeLp31}\cdot\val{ExThreePv31} - \val{ExThreeLp32}\cdot\val{ExThreePv32}
+  = \val{ExThreePD3}.
+\end{align*}
+The two band entries of column~3 are
+\begin{align*}
+  L_{43}
+  &= \frac{A_{43} - L_{42} v_2}{D_{33}}
+  = \frac{\val{ExThreeAp43} - \val{ExThreeLp42}\cdot\val{ExThreePv32}}{\val{ExThreePD3}}
+  = \frac{\val{ExThreePL43num}}{\val{ExThreePD3}}
+  = \val{ExThreePL43},\\[4pt]
+  L_{53}
+  &= A_{53}/D_{33}
+  = \val{ExThreeAp53}/\val{ExThreePD3}
+  = \val{ExThreePL53}.
+\end{align*}
+The inner product for \(L_{43}\) starts at \(k=\max(1,4-2)=2\), so \(v_1\) is not read.
+
+\subsubsection{Column 4}
+
+\begin{align*}
+  v_2 &= L_{42} D_{22} = \val{ExThreeLp42}\cdot\val{ExThreePD2} = \val{ExThreePv42},\\
+  v_3 &= L_{43} D_{33} = \val{ExThreeLp43}\cdot\val{ExThreePD3} = \val{ExThreePv43},\\
+  D_{44}
+  &= A_{44} - L_{42} v_2 - L_{43} v_3
+  = \val{ExThreeAp44} - \val{ExThreeLp42}\cdot\val{ExThreePv42} - \val{ExThreeLp43}\cdot\val{ExThreePv43}
+  = \val{ExThreePD4},\\
+  L_{54}
+  &= \frac{A_{54} - L_{53} v_3}{D_{44}}
+  = \frac{\val{ExThreeAp54} - \val{ExThreeLp53}\cdot\val{ExThreePv43}}{\val{ExThreePD4}}
+  = \frac{\val{ExThreePL54num}}{\val{ExThreePD4}}
+  = \val{ExThreePL54},\\
+  L_{64}
+  &= A_{64}/D_{44}
+  = \val{ExThreeAp64}/\val{ExThreePD4}
+  = \val{ExThreePL64}.
+\end{align*}
+
+\subsubsection{Column 5}
+
+\begin{align*}
+  v_3 &= L_{53} D_{33} = \val{ExThreeLp53}\cdot\val{ExThreePD3} = \val{ExThreePv53},\\
+  v_4 &= L_{54} D_{44} = \val{ExThreeLp54}\cdot\val{ExThreePD4} = \val{ExThreePv54},\\
+  D_{55}
+  &= A_{55} - L_{53} v_3 - L_{54} v_4
+  = \val{ExThreeAp55} - \val{ExThreeLp53}\cdot\val{ExThreePv53} - \val{ExThreeLp54}\cdot\val{ExThreePv54}
+  = \val{ExThreePD5},\\
+  L_{65}
+  &= \frac{A_{65} - L_{64} v_4}{D_{55}}
+  = \frac{\val{ExThreeAp65} - \val{ExThreeLp64}\cdot\val{ExThreePv54}}{\val{ExThreePD5}}
+  = \frac{\val{ExThreePL65num}}{\val{ExThreePD5}}
+  = \val{ExThreePL65}.
+\end{align*}
+There is no \(L_{75}\).
+
+\subsubsection{Column 6}
+
+\begin{align*}
+  v_4 &= L_{64} D_{44} = \val{ExThreeLp64}\cdot\val{ExThreePD4} = \val{ExThreePv64},\\
+  v_5 &= L_{65} D_{55} = \val{ExThreeLp65}\cdot\val{ExThreePD5} = \val{ExThreePv65},\\
+  D_{66}
+  &= A_{66} - L_{64} v_4 - L_{65} v_5
+  = \val{ExThreeAp66} - \val{ExThreeLp64}\cdot\val{ExThreePv64} - \val{ExThreeLp65}\cdot\val{ExThreePv65}
+  = \val{ExThreePD6}.
+\end{align*}
+The determinant is \(\det A=\prod_i D_{ii}=\val{ExThreePDet}\).
+
+\subsection{Banded three-step solve}
+
+Once the banded factors are known, the three-step solve truncates in the same way as the Cholesky sweeps of \cref{sec:bandsolve}. Unit forward substitution becomes
+\begin{equation}\label{eq:ldltbandfwd}
+  y_i
+  \;=\;
+  b_i - \sum_{k=\max(1,\,i-p)}^{i-1} L_{ik} y_k,
+  \qquad i=1,\dots,n.
+\end{equation}
+The diagonal scaling is unchanged: \(z_i=y_i/D_{ii}\). Unit backward substitution becomes
+\begin{equation}\label{eq:ldltbandbwd}
+  x_i
+  \;=\;
+  z_i - \sum_{k=i+1}^{\min(n,\,i+p)} L_{ki} x_k,
+  \qquad i=n,\dots,1.
+\end{equation}
+One unit sweep costs \(\sum_{i=1}^{n} 2\min(p,i-1)\) flops. For the pentadiagonal example, one sweep costs \(\val{ExThreeUnitSweepSix}\) flops, and the three-step solve costs \(\val{ExThreeLdltBandSolveSix}\) flops, including the \(n\) diagonal divisions.
+
+\subsection{Worked banded solve on the \texorpdfstring{\(6\times 6\)}{6x6} example}
+
+\begin{example}[banded unit sweeps and a diagonal scaling]
+Return to the pentadiagonal matrix and its factors, with half-bandwidth \(p=\val{ExThreeBandP}\). Take the right-hand side
+\[
+  b
+  \;=\;
+  \input{generated/ex3_bp.tex}.
+\]
+The vectors \(y\), \(z\) and \(x\) produced below are integers, so every intermediate value is an integer.
+\end{example}
+
+\subsubsection{Banded unit forward substitution, every step}
+
+\begin{align*}
+  y_1
+  &= b_1
+  = \val{ExThreeBp1}
+  = \val{ExThreeYp1},\\[4pt]
+  y_2
+  &= b_2 - L_{21} y_1
+  = \val{ExThreeBp2} - \val{ExThreeLp21}\cdot\val{ExThreeYp1}
+  = \val{ExThreePFwd2}
+  = \val{ExThreeYp2},\\[4pt]
+  y_3
+  &= b_3 - L_{31} y_1 - L_{32} y_2
+  = \val{ExThreeBp3} - \val{ExThreeLp31}\cdot\val{ExThreeYp1} - \val{ExThreeLp32}\cdot\val{ExThreeYp2}
+  = \val{ExThreePFwd3}
+  = \val{ExThreeYp3},\\[4pt]
+  y_4
+  &= b_4 - L_{42} y_2 - L_{43} y_3
+  = \val{ExThreeBp4} - \val{ExThreeLp42}\cdot\val{ExThreeYp2} - \val{ExThreeLp43}\cdot\val{ExThreeYp3}
+  = \val{ExThreePFwd4}
+  = \val{ExThreeYp4},\\[4pt]
+  y_5
+  &= b_5 - L_{53} y_3 - L_{54} y_4
+  = \val{ExThreeBp5} - \val{ExThreeLp53}\cdot\val{ExThreeYp3} - \val{ExThreeLp54}\cdot\val{ExThreeYp4}
+  = \val{ExThreePFwd5}
+  = \val{ExThreeYp5},\\[4pt]
+  y_6
+  &= b_6 - L_{64} y_4 - L_{65} y_5
+  = \val{ExThreeBp6} - \val{ExThreeLp64}\cdot\val{ExThreeYp4} - \val{ExThreeLp65}\cdot\val{ExThreeYp5}
+  = \val{ExThreePFwd6}
+  = \val{ExThreeYp6}.
+\end{align*}
+Thus \(y=(\val{ExThreeYp1},\val{ExThreeYp2},\val{ExThreeYp3},\val{ExThreeYp4},\val{ExThreeYp5},\val{ExThreeYp6})^T\).
+
+\subsubsection{Diagonal scaling, every step}
+
+\begin{align*}
+  z_1 &= y_1/D_{11} = \val{ExThreeYp1}/\val{ExThreeDp1} = \val{ExThreeZp1},\\
+  z_2 &= y_2/D_{22} = \val{ExThreeYp2}/\val{ExThreeDp2} = \val{ExThreeZp2},\\
+  z_3 &= y_3/D_{33} = \val{ExThreeYp3}/\val{ExThreeDp3} = \val{ExThreeZp3},\\
+  z_4 &= y_4/D_{44} = \val{ExThreeYp4}/\val{ExThreeDp4} = \val{ExThreeZp4},\\
+  z_5 &= y_5/D_{55} = \val{ExThreeYp5}/\val{ExThreeDp5} = \val{ExThreeZp5},\\
+  z_6 &= y_6/D_{66} = \val{ExThreeYp6}/\val{ExThreeDp6} = \val{ExThreeZp6}.
+\end{align*}
+Thus \(z=(\val{ExThreeZp1},\val{ExThreeZp2},\val{ExThreeZp3},\val{ExThreeZp4},\val{ExThreeZp5},\val{ExThreeZp6})^T\).
+
+\subsubsection{Banded unit backward substitution, every step}
+
+\begin{align*}
+  x_6
+  &= z_6
+  = \val{ExThreeZp6}
+  = \val{ExThreeXp6},\\[4pt]
+  x_5
+  &= z_5 - L_{65} x_6
+  = \val{ExThreeZp5} - \val{ExThreeLp65}\cdot\val{ExThreeXp6}
+  = \val{ExThreePBwd5}
+  = \val{ExThreeXp5},\\[4pt]
+  x_4
+  &= z_4 - L_{54} x_5 - L_{64} x_6
+  = \val{ExThreeZp4} - \val{ExThreeLp54}\cdot\val{ExThreeXp5} - \val{ExThreeLp64}\cdot\val{ExThreeXp6}
+  = \val{ExThreePBwd4}
+  = \val{ExThreeXp4},\\[4pt]
+  x_3
+  &= z_3 - L_{43} x_4 - L_{53} x_5
+  = \val{ExThreeZp3} - \val{ExThreeLp43}\cdot\val{ExThreeXp4} - \val{ExThreeLp53}\cdot\val{ExThreeXp5}
+  = \val{ExThreePBwd3}
+  = \val{ExThreeXp3},\\[4pt]
+  x_2
+  &= z_2 - L_{32} x_3 - L_{42} x_4
+  = \val{ExThreeZp2} - \val{ExThreeLp32}\cdot\val{ExThreeXp3} - \val{ExThreeLp42}\cdot\val{ExThreeXp4}
+  = \val{ExThreePBwd2}
+  = \val{ExThreeXp2},\\[4pt]
+  x_1
+  &= z_1 - L_{21} x_2 - L_{31} x_3
+  = \val{ExThreeZp1} - \val{ExThreeLp21}\cdot\val{ExThreeXp2} - \val{ExThreeLp31}\cdot\val{ExThreeXp3}
+  = \val{ExThreePBwd1}
+  = \val{ExThreeXp1}.
+\end{align*}
+Thus \(x=(\val{ExThreeXp1},\val{ExThreeXp2},\val{ExThreeXp3},\val{ExThreeXp4},\val{ExThreeXp5},\val{ExThreeXp6})^T\).
+
+\subsubsection{Verification \texorpdfstring{\(Ax=b\)}{Ax = b}}
+
+Multiplying the original pentadiagonal matrix by the computed solution recovers the right-hand side exactly:
+\[
+  Ax
+  \;=\;
+  \begin{bmatrix}
+    \val{ExThreePAx1} \\ \val{ExThreePAx2} \\ \val{ExThreePAx3} \\
+    \val{ExThreePAx4} \\ \val{ExThreePAx5} \\ \val{ExThreePAx6}
+  \end{bmatrix}
+  \;=\;
+  b.
+\]
+The residual reported by the generating script is \(\val{ExThreePResid}\).
+
+\section{Square roots and divisions on the banded critical path}\label{sec:ldltlatency}
+
+\subsection{Flops, square roots and divisions per column}
+
+\Cref{tab:ldltops} collects the per-column counts derived above. The dense column is column \(j=\val{ExThreeIntJ}\) of a matrix of size \(n=\val{ExThreeIntN}\). The banded columns are interior columns of the same matrix, so the band is full.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Cholesky} & \multicolumn{3}{c}{\(LDL^T\)}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+column & flops & sqrts & divs & flops & sqrts & divs\\
+\midrule
+dense, \(j=\val{ExThreeIntJ}\), \(n=\val{ExThreeIntN}\)
+  & \val{ExThreeCholDenseColFlops}
+  & \val{ExThreeCholDenseColSqrts}
+  & \val{ExThreeCholDenseColDivs}
+  & \val{ExThreeLdltDenseColFlops}
+  & \val{ExThreeLdltDenseColSqrts}
+  & \val{ExThreeLdltDenseColDivs}\\
+banded, \(p=8\)
+  & \val{ExThreeCholPeightColFlops}
+  & \val{ExThreeCholPeightColSqrts}
+  & \val{ExThreeCholPeightColDivs}
+  & \val{ExThreeLdltPeightColFlops}
+  & \val{ExThreeLdltPeightColSqrts}
+  & \val{ExThreeLdltPeightColDivs}\\
+pentadiagonal, \(p=2\)
+  & \val{ExThreeCholPtwoColFlops}
+  & \val{ExThreeCholPtwoColSqrts}
+  & \val{ExThreeCholPtwoColDivs}
+  & \val{ExThreeLdltPtwoColFlops}
+  & \val{ExThreeLdltPtwoColSqrts}
+  & \val{ExThreeLdltPtwoColDivs}\\
+\bottomrule
+\end{tabular}
+\caption{Flops, square roots and divisions in one interior column. The flop counts of the two methods stay close. The square-root count drops from one to zero.}
+\label{tab:ldltops}
+\end{table}
+
+On the dense column the single square root is one operation among \(\val{ExThreeCholDenseColFlops}\). On the pentadiagonal column it is one operation among \(\val{ExThreeCholPtwoColFlops}\). A square root and a division have a longer latency than a multiply-add, and on a short column they occupy a large fraction of the work. The flop counts treat every operation as one flop, so they hide that difference.
+
+\subsection{The factorisation is a loop-carried dependency chain}
+
+Column \(j+1\) cannot begin until column \(j\) has produced the entries that the next pivot reads. For Cholesky those entries are \(L_{j+1,j},\dots,L_{\min(n,j+p),j}\) and the diagonal \(L_{jj}\). For \(LDL^T\) they are the same subdiagonal entries of \(L\) and the pivot \(D_{jj}\). Inside one column the subdiagonal updates are independent of each other once the diagonal is known, but the next column is not independent of this one. The \(n\) columns therefore form a chain of length \(n\).
+
+On a dense matrix that chain is thick: after the square root, column \(j\) has \(n-j\) independent subdiagonal updates, and each of those updates is an inner product of length \(j-1\). An out-of-order core can overlap later arithmetic of the same column with the square root, and the memory traffic of the trailing matrix is the larger cost, as \cref{sec:modern} discusses. On a pentadiagonal matrix the chain is thin: after the diagonal step there are two subdiagonal entries, and the next pivot needs the first of them. There is almost no independent work with which to hide a long-latency instruction.
+
+\subsection{Critical path of one pentadiagonal column}
+
+Write \(s_j\) for the Cholesky diagonal argument \(A_{jj}-L_{j,j-2}^2-L_{j,j-1}^2\). The Cholesky chain of column \(j\) is
+\begin{align}
+  &\text{multiply-adds that form \(s_j\)}
+  \;\longrightarrow\;
+  L_{jj}=\sqrt{s_j} \notag\\
+  &\qquad\longrightarrow\;
+  L_{j+1,j}
+  \;=\;
+  \frac{A_{j+1,j}-L_{j+1,j-1}L_{j,j-1}}{L_{jj}}
+  \;\longrightarrow\;
+  \text{column \(j+1\)}.
+  \label{eq:cholchain}
+\end{align}
+The square root cannot start until \(s_j\) is ready, and the division cannot start until \(L_{jj}\) is ready. Both long-latency operations sit on the chain.
+
+The \(LDL^T\) chain of the same column is
+\begin{align}
+  &\text{multiply-adds that form \(D_{jj}\)}
+  \;\longrightarrow\;
+  L_{j+1,j}
+  \;=\;
+  \frac{A_{j+1,j}-L_{j+1,j-1}v_{j-1}}{D_{jj}} \notag\\
+  &\qquad\longrightarrow\;
+  \text{column \(j+1\)}.
+  \label{eq:ldltchain}
+\end{align}
+The square root has left the chain. The division by \(D_{jj}\) remains. Removing square roots therefore shortens the chain by one long-latency operation per column, and leaves one division per column on that chain.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=1pt, align=center, font=\small, inner sep=4pt, minimum height=8mm},
+  arr/.style={-{Latex}, thick}
+]
+  \node[box, fill=blue!8] (cs) at (0,1.3) {form \(s_j\)\\[-1pt]{\scriptsize multiply-adds}};
+  \node[box, fill=orange!20] (cq) at (3.3,1.3) {\(\sqrt{s_j}\)\\[-1pt]{\scriptsize square root}};
+  \node[box, fill=red!12] (cd) at (6.4,1.3) {divide by \(L_{jj}\)\\[-1pt]{\scriptsize \(L_{j+1,j}\)}};
+  \node[box, fill=black!6] (cn) at (9.6,1.3) {column \(j+1\)};
+  \draw[arr] (cs) -- (cq);
+  \draw[arr] (cq) -- (cd);
+  \draw[arr] (cd) -- (cn);
+  \node[anchor=east, font=\small] at (-1.15,1.3) {Cholesky};
+
+  \node[box, fill=blue!8] (ls) at (0,-0.4) {form \(D_{jj}\)\\[-1pt]{\scriptsize multiply-adds}};
+  \node[box, fill=red!12] (ld) at (4.85,-0.4) {divide by \(D_{jj}\)\\[-1pt]{\scriptsize \(L_{j+1,j}\)}};
+  \node[box, fill=black!6] (ln) at (9.6,-0.4) {column \(j+1\)};
+  \draw[arr] (ls) -- (ld);
+  \draw[arr] (ld) -- (ln);
+  \node[anchor=east, font=\small] at (-1.15,-0.4) {\(LDL^T\)};
+\end{tikzpicture}
+\caption{Critical path of one interior pentadiagonal column. Cholesky waits for a square root and then a division. \(LDL^T\) waits for the division alone.}
+\label{fig:ldltchain}
+\end{figure}
+
+\subsection{Published latencies of square root and division}
+
+Agner Fog's instruction tables report measured latencies on Intel Skylake, in core clock cycles, for a dependency chain of identical instructions. Scalar addition, multiplication and fused multiply-add have latency \(4\). Scalar single-precision division \texttt{DIVSS} has latency \(11\), and scalar single-precision square root \texttt{SQRTSS} has latency \(12\). The double-precision counterparts are longer: \texttt{DIVSD} has latency \(13\)--\(14\), and \texttt{SQRTSD} has latency \(15\)--\(16\). Square-root latency also depends on the operand; other measurements on the same microarchitecture report a range of about \(13\) to \(19\) cycles for \texttt{SQRTSD}. The useful comparison is the order of magnitude: a multiply-add retires in a handful of cycles, while a square root or a division occupies the divider for more than ten.
+
+Those figures are measurements of one microarchitecture, published so that a dependency chain can be reasoned about. They are not a prediction of wall-clock time on every machine. The qualitative conclusion does not need the exact integers: on a thin pentadiagonal chain, a \(12\)-cycle square root followed by an \(11\)-cycle division is a large part of the column, whereas the same square root next to hundreds of independent multiply-adds is a small part of a dense column.
+
+\subsection{A measured timing, with the setup labelled}
+
+The accompanying scripts compile two unrolled pentadiagonal kernels, one Cholesky and one \(LDL^T\), and time the factorisation of the Whittaker matrix \(I+\lambda D_2^T D_2\) with \(\lambda=\val{ExThreeBenchLam}\) and \(n=\val{ExThreeBenchN}\). The compiler flags are \texttt{\val{ExThreeBenchCc}}. After a warmup, the two kernels are run alternately for \(\val{ExThreeBenchRepeats}\) pairs, and the median of each kernel is reported. Alternating keeps a slow stretch of the guest from landing on only one of the two medians. The machine is a KVM guest whose CPU is reported as \texttt{\val{ExThreeBenchCpu}}.
+
+In \texttt{float32}, the median times were \(\val{ExThreeBenchCholThirtytwo}\) seconds for Cholesky and \(\val{ExThreeBenchLdltThirtytwo}\) seconds for \(LDL^T\), a ratio of \(\val{ExThreeBenchRatioThirtytwo}\). In \texttt{float64}, the medians were \(\val{ExThreeBenchCholSixtyfour}\) seconds and \(\val{ExThreeBenchLdltSixtyfour}\) seconds, a ratio of \(\val{ExThreeBenchRatioSixtyfour}\). On this guest, removing the square root shortened the pentadiagonal factorisation. The ratios are smaller than a naive ``\(12+11\) against \(11\)'' cycle count would suggest, because the multiply-adds, the second division that forms \(L_{j+2,j}\), the loads, and the compiler's scheduling all contribute. The measurement says that the square root is visible on this chain. It does not say that every machine will see the same ratio, and it does not include the subsequent solve.
+
+\subsection{The division that remains on each column}
+
+A pentadiagonal \(LDL^T\) column divides by \(D_{jj}\) to form \(L_{j+1,j}\), and that division is on the critical path \eqref{eq:ldltchain}. Storing \(1/D_{jj}\) turns the division into a multiplication, after one reciprocal per column. The reciprocal itself has a latency comparable to a division if it is correctly rounded. The gain from reciprocals is therefore mainly in the solve, where each reciprocal is reused, and in a column that would otherwise divide more than once by the same pivot. The factorisation of a pentadiagonal matrix is faster without square roots, and it remains a chain of \(n\) divisions, or of \(n\) reciprocals.
+
+\section{Numerical behaviour}\label{sec:ldltnum}
+
+\subsection{Accuracy compared with Cholesky}
+
+For an SPD matrix, unpivoted Cholesky and unpivoted \(LDL^T\) are both backward stable: the computed factors reconstruct a nearby matrix, with a residual bounded by a modest multiple of the unit roundoff times \(\|A\|\). Higham's analysis of Cholesky is recalled in \cref{sec:pseudo}; the \(LDL^T\) analysis is of the same kind, because the two algorithms perform the same elimination with the square roots delayed or omitted. Ill-conditioning of \(A\) amplifies a small residual into a large error in \(x\), exactly as in Chapter~1.
+
+The two algorithms do not produce identical floating-point factors. Cholesky rounds a square root on every diagonal. \(LDL^T\) rounds a division by \(D_{jj}\) and never forms \(\sqrt{D_{jj}}\). On a well-scaled SPD matrix the reconstructed residuals are typically of the same order.
+
+\subsection{\texorpdfstring{A \texttt{float32} comparison on Whittaker matrices}{A float32 comparison on Whittaker matrices}}
+
+The generating script factors \(A=I+\lambda D_2^T D_2\) twice, once in \texttt{float64} and once in \texttt{float32}, by banded Cholesky and by banded \(LDL^T\), then solves \(Ax=b\) for a Gaussian right-hand side. For \(N=\val{ExThreeWhitN}\) and \(\lambda=\val{ExThreeWhitLam}\), the \texttt{float64} residuals \(\|Ax-b\|_\infty\) were \(\val{ExThreeFsixtyfourCholResid}\) for Cholesky and \(\val{ExThreeFsixtyfourLdltResid}\) for \(LDL^T\). The same solves in \texttt{float32} produced residuals \(\val{ExThreeFthirtytwoCholResid}\) and \(\val{ExThreeFthirtytwoLdltResid}\). The reconstruction errors \(\|LL^T-A\|_\infty\) and \(\|LDL^T-A\|_\infty\) in \texttt{float32} were \(\val{ExThreeFthirtytwoCholRecon}\) and \(\val{ExThreeFthirtytwoLdltRecon}\).
+
+On a longer record, \(N=\val{ExThreeLongN}\) and \(\lambda=\val{ExThreeLongLam}\), the \texttt{float32} solve residuals were \(\val{ExThreeLongThirtytwoCholResid}\) for Cholesky and \(\val{ExThreeLongThirtytwoLdltResid}\) for \(LDL^T\). The corresponding \texttt{float64} residuals were \(\val{ExThreeLongSixtyfourCholResid}\) and \(\val{ExThreeLongSixtyfourLdltResid}\). Single precision has unit roundoff \(\val{ExThreeUThirtytwo}\), against \(\val{ExThreeUSixtyfour}\) in double precision, so residuals of order \(10^{-6}\) on these well-conditioned pentadiagonal systems are the expected size. On these two records the two factorisations produced solve residuals of the same order. The reconstruction error of \(LDL^T\) was the larger of the two in \texttt{float32}, which is a reminder that the two algorithms round differently even when the subsequent solve is equally accurate.
+
+We expected the two methods to agree to within a small factor, because both are backward stable on an SPD matrix. We see residuals of the same order, with neither method winning on every line of the comparison. The practical reason to prefer \(LDL^T\) on these matrices is the critical path of \cref{sec:ldltlatency}, together with the convenience of a unit-triangular solve.
+
+\subsection{The failure test on non-positive pivots}
+
+If a computed pivot satisfies \(D_{jj}\le 0\), the matrix is not SPD in floating-point arithmetic. The correct response is to stop and report the index \(j\). Continuing with a negative pivot produces a factor of a different matrix, and a subsequent solve of \(Dz=y\) is no longer a solve of an SPD diagonal system. The same jitter repair as in \eqref{eq:jitter} is available when the model says \(A\) ought to be SPD: replace \(A\) by \(A+\varepsilon I\), and report that the factorisation is of the shifted matrix.
+
+A zero pivot is the semi-definite case. A negative pivot is the indefinite case. Unpivoted \(LDL^T\) treats both as failure. Rank-revealing and indefinite problems need pivoting, which is the subject of the next section's last subsection.
+
+\section{How modern libraries do it}\label{sec:ldltlibs}
+
+\subsection{\texorpdfstring{LAPACK \texttt{dpttrf} and \texttt{dpttrs}}{LAPACK dpttrf and dpttrs}}
+
+LAPACK's tridiagonal SPD factorisation is \(LDL^T\), not Cholesky. The computational routine \texttt{dpttrf} takes the diagonal and subdiagonal of \(A\) and overwrites them with the diagonal of \(D\) and the subdiagonal of the unit bidiagonal factor \(L\). The source is the unrolled recurrence of \cref{sec:pentaunroll} specialised to \(p=1\):
+\begin{align}
+  L_{j+1,j}
+  &= \frac{A_{j+1,j}}{D_{jj}}, \label{eq:dpttrfl}\\
+  D_{j+1,j+1}
+  &= A_{j+1,j+1} - L_{j+1,j} A_{j+1,j}. \label{eq:dpttrfd}
+\end{align}
+The second line uses \(L_{j+1,j} D_{jj}=A_{j+1,j}\), so the update never forms the product \(L_{j+1,j}^2 D_{jj}\) from scratch. The implementation walks the matrix in blocks of four columns, with a scalar prologue of length \((n-1)\bmod 4\), and exits at the first non-positive pivot. The matching solve \texttt{dpttrs} runs the two bidiagonal sweeps and the diagonal scaling. The driver \texttt{dptsv} calls the pair. Chapter~1 already recorded that SciPy's \texttt{solveh\_banded} takes this path when \(p=1\).
+
+\subsection{\texorpdfstring{LAPACK \texttt{dpbtrf} and banded Cholesky}{LAPACK dpbtrf and banded Cholesky}}
+
+The banded SPD factorisation \texttt{dpbtrf} computes \(A=LL^T\) or \(A=U^T U\), with square roots on the diagonal of the triangular factor. The documentation states that form explicitly, and the packed output holds \(L_{jj}\) on the diagonal row. For \(p\ge 2\), SciPy's \texttt{cholesky\_banded} and \texttt{solveh\_banded} therefore return, or internally use, a Cholesky factor. A pentadiagonal solve through those interfaces pays the square roots of \eqref{eq:cholchain}. A hand-written pentadiagonal \(LDL^T\), or LAPACK's tridiagonal path, is the square-root-free alternative.
+
+\subsection{Eigen's \texttt{LDLT}}
+
+Eigen's \texttt{LDLT} class computes a pivoted factorisation \(A=P^T L D L^T P\) for a positive or negative semi-definite matrix. At each step it pivots on the diagonal entry of largest magnitude in the remaining Schur complement, which is complete diagonal pivoting of the same kind as LAPACK \texttt{xpstrf}. The matrix \(D\) is purely diagonal. The documentation notes that avoiding the square root on \(D\) also stabilises the computation when a pivot is tiny. Because \(D\) has no \(2\times 2\) blocks, this factorisation is not backward stable on an indefinite matrix: a successful return can hide a large backward error if \(D\) has pivots of both signs. Eigen's own recommendation for an SPD matrix is \texttt{LLT}, the ordinary Cholesky factorisation; \texttt{LDLT} is the semi-definite and pivoting relative.
+
+\subsection{Pivoted \texorpdfstring{\(LDL^T\)}{LDL transpose} for indefinite matrices, briefly}\label{sec:bunchkaufman}
+
+A symmetric indefinite matrix can have a zero or tiny pivot even when it is nonsingular, and unpivoted elimination is then unstable. Bunch and Kaufman pivot on \(1\times 1\) and \(2\times 2\) diagonal blocks, producing
+\begin{equation}\label{eq:bunch}
+  P A P^T
+  \;=\;
+  L D L^T,
+\end{equation}
+where \(P\) is a permutation, \(L\) is unit lower triangular, and \(D\) is block diagonal with \(1\times 1\) and \(2\times 2\) blocks. The \(2\times 2\) blocks appear when no acceptable diagonal pivot is available. LAPACK implements this as \texttt{dsytrf}, with the solve \texttt{dsytrs}. Eigen implements it as \texttt{BunchKaufman}. The factorisation reveals the inertia of \(A\): the number of positive, negative and zero eigenvalues, by Sylvester's law. For the SPD banded systems of these notes the unpivoted factorisation is the right tool, and Bunch--Kaufman is the algorithm one reaches for when the SPD hypothesis is dropped.
+
+\section{Pseudocode}\label{sec:ldltpseudo}
+
+\subsection{Dense \texorpdfstring{\(LDL^T\)}{LDL transpose} and the three-step solve}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: dense \(LDL^T\), then the three-step solve}]
+\small
+\textbf{Input:} SPD matrix \(A\in\R^{n\times n}\), right-hand side \(b\in\R^n\).\\
+\textbf{Output:} unit lower-triangular \(L\) and diagonal \(D\) with \(A=LDL^T\), and the solution \(x\) of \(Ax=b\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item For \(j=1,\dots,n\):
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(v_k \leftarrow L_{jk} D_{kk}\) for \(k=1,\dots,j-1\);
+      \item \(D_{jj} \leftarrow A_{jj} - \sum_{k=1}^{j-1} L_{jk} v_k\);
+      \item if \(D_{jj}\le 0\), stop: \(A\) is not SPD;
+      \item for \(i=j+1,\dots,n\):
+        \(L_{ij} \leftarrow \bigl(A_{ij} - \sum_{k=1}^{j-1} L_{ik} v_k\bigr)/D_{jj}\).
+    \end{itemize}
+  \item Unit forward substitution: for \(i=1,\dots,n\),
+    \(y_i \leftarrow b_i - \sum_{j=1}^{i-1} L_{ij} y_j\).
+  \item Diagonal scaling: for \(i=1,\dots,n\),
+    \(z_i \leftarrow y_i/D_{ii}\).
+  \item Unit backward substitution: for \(i=n,\dots,1\),
+    \(x_i \leftarrow z_i - \sum_{j=i+1}^{n} L_{ji} x_j\).
+\end{enumerate}
+\end{tcolorbox}
+
+If the solve is the only consumer of the factor, step~1 may overwrite \(D_{jj}\) with \(1/D_{jj}\) after the positivity test, replace the division in the subdiagonal formula by a multiplication, and replace step~3 by \(z_i\leftarrow y_i D_{ii}\).
+
+\subsection{Banded \texorpdfstring{\(LDL^T\)}{LDL transpose}}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: banded \(LDL^T\) of half-bandwidth \(p\), then the banded solve}]
+\small
+\textbf{Input:} SPD matrix \(A\) with half-bandwidth \(p\), right-hand side \(b\in\R^n\).\\
+\textbf{Output:} banded unit lower-triangular \(L\) and diagonal \(D\) with \(A=LDL^T\), and the solution \(x\) of \(Ax=b\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item Banded factorisation. For \(j=1,\dots,n\):
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(v_k \leftarrow L_{jk} D_{kk}\) for \(k=\max(1,j-p),\dots,j-1\);
+      \item \(D_{jj} \leftarrow A_{jj} - \sum_{k=\max(1,j-p)}^{j-1} L_{jk} v_k\);
+      \item if \(D_{jj}\le 0\), stop: \(A\) is not SPD;
+      \item for \(i=j+1,\dots,\min(n,j+p)\):
+        \(L_{ij} \leftarrow \bigl(A_{ij} - \sum_{k=\max(1,i-p)}^{j-1} L_{ik} v_k\bigr)/D_{jj}\).
+    \end{itemize}
+    Entries \(L_{ij}\) with \(i-j>p\) are never written and remain zero.
+  \item Banded unit forward substitution. For \(i=1,\dots,n\),
+    \[
+      y_i \leftarrow b_i - \sum_{k=\max(1,\,i-p)}^{i-1} L_{ik} y_k.
+    \]
+  \item Diagonal scaling. For \(i=1,\dots,n\), \(z_i \leftarrow y_i/D_{ii}\).
+  \item Banded unit backward substitution. For \(i=n,\dots,1\),
+    \[
+      x_i \leftarrow z_i - \sum_{k=i+1}^{\min(n,\,i+p)} L_{ki} x_k.
+    \]
+\end{enumerate}
+\end{tcolorbox}
+
+In packed storage the same loops read the packed array of \cref{sec:ldltbandstore}, with the diagonal row holding \(D\).
+
+\subsection{\texorpdfstring{Unrolled pentadiagonal \(LDL^T\)}{Unrolled pentadiagonal LDL transpose}}
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: unrolled pentadiagonal \(LDL^T\)}]
+\small
+\textbf{Input:} diagonal \(a_i=A_{ii}\), first subdiagonal \(c_i=A_{i+1,i}\), second subdiagonal \(e_i=A_{i+2,i}\).\\
+\textbf{Output:} pivots \(D_{ii}\), multipliers \(\ell_i=L_{i+1,i}\) and \(f_i=L_{i+2,i}\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item For \(j=1,\dots,n\):
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \(D_{jj} \leftarrow a_j\);
+      \item if \(j\ge 2\), \(D_{jj} \leftarrow D_{jj} - \ell_{j-1}^2 D_{j-1,j-1}\);
+      \item if \(j\ge 3\), \(D_{jj} \leftarrow D_{jj} - f_{j-2}^2 D_{j-2,j-2}\);
+      \item if \(D_{jj}\le 0\), stop: \(A\) is not SPD;
+      \item if \(j<n\):
+        \(\ell_j \leftarrow c_j\);
+        if \(j\ge 2\), \(\ell_j \leftarrow \ell_j - f_{j-1} \ell_{j-1} D_{j-1,j-1}\);
+        \(\ell_j \leftarrow \ell_j/D_{jj}\);
+      \item if \(j<n-1\), \(f_j \leftarrow e_j/D_{jj}\).
+    \end{itemize}
+\end{enumerate}
+\end{tcolorbox}
+
+The two updates of \(D_{jj}\) are the expanded form of \eqref{eq:pentadj}. The update of \(\ell_j\) is \eqref{eq:pentae}. The assignment of \(f_j\) is \eqref{eq:pentaf}.
+
+\section{References}\label{sec:ldltrefs}
+
+\begin{itemize}
+  \item G.\,H.~Golub and C.\,F.~Van Loan, \emph{Matrix Computations}, 4th edition, Johns Hopkins University Press, 2013. The standard reference for \(LDL^T\), Cholesky, banded factorisations, and the column organisation that precomputes \(L_{jk}D_{kk}\).
+  \item N.\,J.~Higham, \emph{Accuracy and Stability of Numerical Algorithms}, 2nd edition, SIAM, 2002. Backward-error analysis of Cholesky and of \(LDL^T\), and the Bunch--Kaufman factorisation for indefinite matrices.
+  \item J.\,R.~Bunch and L.~Kaufman, \enquote{Some stable methods for calculating inertia and solving symmetric linear systems}, \emph{Mathematics of Computation} 31, 1977. The pivoting strategy implemented by LAPACK \texttt{dsytrf}.
+  \item E.~Anderson et al., \emph{LAPACK Users' Guide}, 3rd edition, SIAM, 1999. Documentation of \texttt{dpttrf}, \texttt{dpttrs}, \texttt{dptsv}, \texttt{dpbtrf}, and \texttt{dsytrf}.
+  \item A.~Fog, \emph{Instruction tables: Lists of instruction latencies, throughputs and micro-operation breakdowns for Intel, AMD and VIA CPUs}, 2025. Measured Skylake latencies of scalar addition, multiplication, division and square root, used in \cref{sec:ldltlatency}.
+  \item Eigen documentation, \texttt{LDLT} and \texttt{BunchKaufman} classes. Pivoted semi-definite \(LDL^T\) with a diagonal \(D\), and Bunch--Kaufman factorisation with \(1\times 1\) and \(2\times 2\) blocks.
+\end{itemize}
+
+\subsection*{About the numbers}
+All numerical values, tables and the timing figures in this chapter are generated by the Python scripts shipped with the source (\texttt{scripts/}); see \texttt{README.md}. The script \texttt{ex3\_ldlt.py} writes the \(4\times 4\) and pentadiagonal worked examples, the flop counts, the \texttt{float32} and \texttt{float64} residuals, and the pentadiagonal timing. The self-test compares banded \(LDL^T\) with the dense factorisation, compares the reverse bridge \(L_{\mathrm{chol}}=L D^{1/2}\) with Cholesky, and compares the three-step solve with \texttt{numpy.linalg.solve}.

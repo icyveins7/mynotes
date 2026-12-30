@@ -562,7 +562,7 @@ with \(L\) unit lower triangular and \(D\) diagonal. The factorisation stores on
 
 \subsection{The same \texorpdfstring{\(3\times 3\)}{3x3} matrix in \texorpdfstring{\(LDL^T\)}{LDL transpose} form}
 
-In the elimination above, \(U\) already has unit diagonal, so \(D=I\) and \(A=L I L^T\). That is a coincidence of this particular matrix. For a general symmetric matrix the diagonal of \(U\) is not one, and \(LDL^T\) is the factorisation that keeps \(L\) unit-diagonal while storing the pivots in \(D\).
+In the elimination above, \(U\) already has unit diagonal, so \(D=I\) and \(A=L I L^T\). That is a coincidence of this particular matrix. For a general symmetric matrix the diagonal of \(U\) is not one, and \(LDL^T\) is the factorisation that keeps \(L\) unit-diagonal while storing the pivots in \(D\). Chapter~2 works a \(4\times 4\) example in which \(D\) is not the identity, and derives the recurrences that compute \(L\) and \(D\) directly.
 
 \subsection{Positive definiteness makes \texorpdfstring{\(D\)}{D} positive}
 
@@ -585,4 +585,4 @@ The pivots of symmetric Gaussian elimination on an SPD matrix are exactly these 
 If \(A=A^T\) and Gaussian elimination succeeds without pivoting, then \(A=LDL^T\) with \(L\) unit lower triangular and \(D\) diagonal. If \(A\) is SPD, every pivot satisfies \(D_{ii}>0\).
 \end{keyresult}
 
-Chapter~1 picks up from here.
+Chapter~1 picks up from here, by absorbing \(D^{1/2}\) into \(L\). Chapter~2 keeps \(D\) separate and derives the square-root-free factorisation.
