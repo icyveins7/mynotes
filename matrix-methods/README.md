@@ -2,18 +2,20 @@
 
 Writing style and repo workflow: see the root [`AGENTS.md`](../AGENTS.md).
 
-Living notes on generic matrix methods. The first chapter is Preliminary Reading (triangular solves, SPD matrices, LU and \(LDL^T\)). Chapter 1 is Cholesky factorisation.
+Living notes on generic matrix methods. The first chapter is Preliminary Reading (triangular solves, SPD matrices, LU and \(LDL^T\)). Chapter 1 is Cholesky factorisation. Chapter 2 is \(LDL^T\) factorisation, with the narrow-band case written out in full.
 
 Contents
 - `matrix_methods.pdf`: the compiled notes (not stored in git; attached to the GitHub release)
 - `matrix_methods.tex`: main file (preamble, boxes, TikZ styles). It inputs:
   - `ch0_preliminaries.tex`: Preliminary Reading for the factorisations that follow
   - `ch1_cholesky.tex`: Chapter 1, Cholesky factorisation
-  - future chapters plug in after Chapter 1, one file per method (QR, SVD, eigensolvers, \ldots)
+  - `ch2_ldlt.tex`: Chapter 2, \(LDL^T\) factorisation
+  - future chapters plug in after Chapter 2, one file per method (QR, SVD, eigensolvers, \ldots)
 - `scripts/`: Python that produces every number, table and plot in the notes
-  - `mm.py`: library (unblocked Crout/Banachiewicz Cholesky, blocked right-looking Cholesky, banded Cholesky, dense and banded forward/backward substitution, packed band storage, Whittaker pentadiagonal matrices)
-  - `selftest.py`: unblocked vs blocked vs SciPy, banded vs dense, banded solve vs `cho_solve_banded`, `solveh_banded` and `numpy.linalg.solve` on pentadiagonal (\(p=2\), LAPACK `dpbsv`) and tridiagonal (\(p=1\), LAPACK `dptsv`) systems, worked \(4\times 4\) and \(6\times 6\) examples, triangular solves
-  - `ex0_prelim.py`, `ex1_cholesky4.py`, `ex2_banded.py`: the worked examples
+  - `mm.py`: library (unblocked Crout/Banachiewicz Cholesky, blocked right-looking Cholesky, banded Cholesky, dense and banded \(LDL^T\), unrolled pentadiagonal \(LDL^T\), dense and banded forward/backward substitution, packed band storage, Whittaker pentadiagonal matrices)
+  - `selftest.py`: unblocked vs blocked vs SciPy, banded vs dense, banded solve vs `cho_solve_banded`, `solveh_banded` and `numpy.linalg.solve` on pentadiagonal (\(p=2\), LAPACK `dpbsv`) and tridiagonal (\(p=1\), LAPACK `dptsv`) systems, dense and banded \(LDL^T\) against the Cholesky bridge \(L_{\mathrm{chol}}=L D^{1/2}\), worked \(4\times 4\) and \(6\times 6\) examples, triangular solves
+  - `ex0_prelim.py`, `ex1_cholesky4.py`, `ex2_banded.py`, `ex3_ldlt.py`: the worked examples
+  - `bench_ldlt.c`: unrolled pentadiagonal Cholesky and \(LDL^T\) kernels used by the Chapter~2 timing
   - `fig_all.py`: the four matplotlib figures
   - `texout.py`: writes tables and `\\val{...}` macros into `generated/`
   - `make_all.py`: runs everything in the correct order

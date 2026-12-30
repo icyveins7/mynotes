@@ -16,6 +16,6 @@ The compiled PDF is not stored in git. Push the tag `anomaly-detection-v1` (any 
 
 ## Matrix methods
 
-Annotated lecture notes on generic matrix methods — currently Preliminary Reading (triangular solves, SPD matrices, LU and LDL transpose) and Chapter 1, Cholesky factorisation — are in [`matrix-methods/`](matrix-methods/).
+Annotated lecture notes on generic matrix methods — currently Preliminary Reading (triangular solves, SPD matrices, LU and LDL transpose), Chapter 1, Cholesky factorisation, and Chapter 2, LDL transpose factorisation — are in [`matrix-methods/`](matrix-methods/).
 
 The compiled PDF is not stored in git. Push the tag `matrix-methods-v1` (any tag matching `matrix-methods-v*`) to build it and publish a GitHub release with `matrix_methods.pdf` attached. The workflow is [`.github/workflows/release-matrix-methods.yml`](.github/workflows/release-matrix-methods.yml).

@@ -977,7 +977,7 @@ When \(p=1\), one has \(\texttt{ab.shape[0]}=2\): the packed array holds the dia
   \item \texttt{dpttrf}: a square-root-free \(LDL^T\) factorisation of the SPD tridiagonal matrix, with \(L\) unit lower bidiagonal;
   \item \texttt{dpttrs}: the corresponding bidiagonal solves.
 \end{enumerate}
-This is the symmetric special case of Thomas' algorithm. Because \(L\) is unit triangular, the factorisation never takes a square root: each pivot is a division, and the diagonal of \(D\) stores the pivots of Preliminary Reading's \(LDL^T\). For an SPD matrix those pivots stay positive, so the same failure test as Cholesky applies.
+This is the symmetric special case of Thomas' algorithm. Because \(L\) is unit triangular, the factorisation never takes a square root: each pivot is a division, and the diagonal of \(D\) stores the pivots of Preliminary Reading's \(LDL^T\). For an SPD matrix those pivots stay positive, so the same failure test as Cholesky applies. Chapter~2 derives the same square-root-free recurrences for a general half-bandwidth, including the pentadiagonal case \(p=2\).
 
 SciPy's docstring for \texttt{solveh\_banded} says that the routine ``uses Thomas' algorithm''. That sentence describes the tridiagonal \texttt{dptsv} path. For \(p\ge 2\) the same Python function uses banded Cholesky through \texttt{dpbsv}.
 

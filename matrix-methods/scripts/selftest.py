@@ -11,6 +11,9 @@ from mm import (
     forward_sub_banded, backward_sub_banded, cholesky_banded_solve,
     pack_lower_band, unpack_lower_band, whittaker_matrix,
     flop_cholesky, flop_forward, flop_forward_banded,
+    ldlt_unblocked, ldlt_banded, ldlt_solve, chol_from_ldlt, logdet_from_ldlt,
+    ldlt_pentadiagonal, pentadiagonal_from_dense, flop_ldlt, flop_ldlt_banded,
+    flop_chol_banded_column, flop_ldlt_banded_column,
 )
 
 rng = np.random.default_rng(0)
@@ -174,6 +177,73 @@ try:
     check('indefinite matrix rejected', False)
 except np.linalg.LinAlgError:
     check('indefinite matrix rejected', True)
+
+# ---- LDL^T vs Cholesky, dense and banded
+A = random_spd(10, rng)
+L_ldlt, d_ldlt = ldlt_unblocked(A)
+L_chol = cholesky_unblocked(A)
+e = np.max(np.abs(chol_from_ldlt(L_ldlt, d_ldlt) - L_chol))
+check('LDL^T bridge to Cholesky', e < TOL, f'max |diff|={e:.2e}')
+e = np.max(np.abs(L_ldlt @ np.diag(d_ldlt) @ L_ldlt.T - A))
+check('LDL^T reconstruction', e < 1e-12, f'max |LDL^T-A|={e:.2e}')
+check('LDL^T logdet', abs(logdet_from_ldlt(d_ldlt) - np.log(np.linalg.det(A))) < 1e-12)
+b = rng.standard_normal(10)
+x_ldlt, _, _, _, _ = ldlt_solve(A, b)
+x_np = np.linalg.solve(A, b)
+e = np.max(np.abs(x_ldlt - x_np))
+check('LDL^T solve vs numpy', e < TOL, f'max |diff|={e:.2e}')
+x_rec, _, _, _, _ = ldlt_solve(A, b, reciprocal=True)
+e = np.max(np.abs(x_rec - x_ldlt))
+check('LDL^T reciprocal diagonal solve', e < TOL, f'max |diff|={e:.2e}')
+
+for N, lam in [(6, 1.0), (31, 25.0), (64, 0.3)]:
+    A = whittaker_matrix(N, lam)
+    Lb, db = ldlt_banded(A, p=2)
+    Ld, dd = ldlt_unblocked(A)
+    e = np.max(np.abs(Lb - Ld)) + np.max(np.abs(db - dd))
+    fill = np.max(np.abs(np.tril(Lb, -3)))
+    check(f'banded LDL^T vs dense N={N}', e < TOL, f'max |diff|={e:.2e}')
+    check(f'banded LDL^T zero fill-in N={N}', fill == 0.0, f'max |L below band|={fill:.2e}')
+    diag, off1, off2 = pentadiagonal_from_dense(A)
+    d_u, e1, e2 = ldlt_pentadiagonal(diag, off1, off2)
+    e = np.max(np.abs(d_u - db))
+    e += np.max(np.abs(e1 - np.array([Lb[i + 1, i] for i in range(N - 1)])))
+    e += np.max(np.abs(e2 - np.array([Lb[i + 2, i] for i in range(N - 2)])))
+    check(f'unrolled pentadiagonal LDL^T N={N}', e < 1e-12, f'max |diff|={e:.2e}')
+    b = rng.standard_normal(N)
+    x_b, _, _, _, _ = ldlt_solve(A, b, method='banded', p=2)
+    e = np.max(np.abs(x_b - np.linalg.solve(A, b)))
+    check(f'banded LDL^T solve N={N}', e < TOL, f'max |diff|={e:.2e}')
+
+# worked 4x4 LDL^T example
+L4 = np.array([[1.0, 0.0, 0.0, 0.0],
+               [1.0, 1.0, 0.0, 0.0],
+               [2.0, 1.0, 1.0, 0.0],
+               [1.0, 1.0, 2.0, 1.0]])
+d4 = np.array([2.0, 3.0, 1.0, 4.0])
+A4 = L4 @ np.diag(d4) @ L4.T
+Lh, dh = ldlt_unblocked(A4)
+check('4x4 LDL^T matches the integer factor', np.allclose(Lh, L4) and np.allclose(dh, d4))
+x4 = np.array([1.0, -1.0, 2.0, 0.0])
+b4 = A4 @ x4
+x4h, _, _, _, _ = ldlt_solve(A4, b4)
+check('4x4 LDL^T solve recovers x', np.allclose(x4h, x4), f'x={x4h}')
+
+try:
+    ldlt_unblocked(np.array([[1.0, 2.0], [2.0, 1.0]]))
+    check('indefinite matrix rejected by LDL^T', False)
+except np.linalg.LinAlgError:
+    check('indefinite matrix rejected by LDL^T', True)
+
+flops, sqrts, divs = flop_ldlt(4)
+check('LDL^T n=4 has no square roots', sqrts == 0)
+check('LDL^T n=4 divisions', divs == 6)
+f, s, d = flop_chol_banded_column(20, 40, 2)
+check('pentadiagonal Cholesky interior sqrts', s == 1)
+f, s, d = flop_ldlt_banded_column(20, 40, 2)
+check('pentadiagonal LDL^T interior sqrts', s == 0)
+fb, sb, db = flop_ldlt_banded(6, 2)
+check('banded LDL^T n=6 p=2 sqrts', sb == 0)
 
 if not ok:
     raise SystemExit('selftest FAILED')
