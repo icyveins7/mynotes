@@ -710,3 +710,47 @@ def pspline_matrix(N, Lc, h, w=None, degree=BSPLINE_DEGREE):
     lam_knot = lambda_knot_from_Lc(Lc, h)
     A = assemble_pspline_matrix(B, w, lam_knot, dtype=np.float64)
     return A, B, knots, lam_knot
+
+
+def _odd_window(L):
+    L = int(L)
+    if L < 1 or L % 2 == 0:
+        raise ValueError(f'window length must be a positive odd integer, got {L}')
+    return L
+
+
+def moving_average(x, L):
+    """Centred moving average of odd length L.
+
+    At the ends the window is truncated to the samples that exist, so the
+    first and last estimates use fewer than L observations.
+    """
+    x = np.asarray(x, float)
+    L = _odd_window(L)
+    N = len(x)
+    h = L // 2
+    out = np.empty(N)
+    for n in range(N):
+        lo = max(0, n - h)
+        hi = min(N, n + h + 1)
+        out[n] = np.mean(x[lo:hi])
+    return out
+
+
+def running_median(x, L):
+    """Centred running median of odd length L.
+
+    At the ends the window is truncated to the samples that exist. For an
+    even count the median is the average of the two central order statistics,
+    matching numpy.median.
+    """
+    x = np.asarray(x, float)
+    L = _odd_window(L)
+    N = len(x)
+    h = L // 2
+    out = np.empty(N)
+    for n in range(N):
+        lo = max(0, n - h)
+        hi = min(N, n + h + 1)
+        out[n] = np.median(x[lo:hi])
+    return out

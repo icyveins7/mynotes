@@ -25,6 +25,7 @@ The output of the smoother is a background estimate \(b\). The residual \(r=x-b\
   \item \textbf{Convexity of Huber, non-convexity of Tukey.} The Huber loss is convex, so the robust Whittaker problem has a unique minimiser and IRLS converges to it from any start. Tukey's biweight is non-convex: IRLS can stall in a poor local minimum if it is started from a wild initial residual. The practical strategy is therefore Huber to convergence, then Tukey from that warm start.
   \item \textbf{Assumptions that have to hold.} Anomalies must be sparse enough that a robust scale estimate (MAD of first differences) still sees the noise. The background must be smoother than the anomalies, otherwise the smoother has no way to tell them apart. The noise model is used both to set the Huber threshold and to turn residual energies into \(p\)-values.
   \item \textbf{Failure modes.} If \(\lambda\) is too small, the smoother follows noise and begins to follow the anomalies, and the residual loses them. If \(\lambda\) is too large, the smoother lags behind genuine background curvature and the residual inherits that lag, which a detector will flag as a long false alarm. An anomaly wider than \(L_c\) is absorbed into \(b\) and disappears from \(r\). A background that itself contains a sharp corner violates the smoothness assumption and produces a residual spike at the corner.
+  \item \textbf{A moving median is cheaper, and often enough.} On a slowly varying background with isolated narrow anomalies, a running median whose window is a little longer than twice the anomaly width is a usable background, and it costs one pass over the record. \Cref{sec:cheap} shows the records on which that shortcut fails and the IRLS fit still holds.
 \end{itemize}
 
 \begin{caution}[sparsity is doing real work]
@@ -586,6 +587,208 @@ The MAD estimator \eqref{eq:madsigma} returns \(\hat\sigma=\val{ExTwoSigmaHat}\)
 \end{table}
 
 The detection scores computed from the Tukey residual are the ones quoted in \cref{sec:detect} and shown in \cref{fig:detect}. All three anomaly types are visible, each at the dyadic scale that matches its duration.
+
+\section{Moving averages and running medians as background estimators}\label{sec:cheap}
+
+A common first attempt at a background is a cheap filter. One replaces each sample by the average of a window around it, or by the median of that window, and treats the resulting curve as \(b\). Both filters cost one pass over the record, they need no noise scale and no choice of \(\lambda\), and on a slowly drifting baseline with a few isolated spikes they often leave a residual that a detector can use. This section writes the two filters down, works out how long the window has to be, and then shows four records on which the cheap background fails and the Huber-then-Tukey fit of this chapter still tracks \(b^\star\).
+
+Every RMSE below is the root-mean-square error of the fitted background against the true \(b^\star\), taken over the whole record. A background that climbs onto an anomaly is wrong on those samples, so they stay in the score. The cutoff of the IRLS fits is the chapter default \(L_c=\val{ChpLc}\), with \(\hat\sigma\), \(\delta\) and \(c\) estimated on each record as in \cref{sec:params}. The window length of a cheap filter is chosen by scanning odd \(L\) and keeping the value that minimises that RMSE. The scan uses \(b^\star\), so it is the most favourable window the filter can be given on that record.
+
+\subsection{The two filters}
+
+Let \(L=2h+1\) be an odd window length. Away from the ends, the moving average and the running median are
+\begin{align}
+  b_n^{\mathrm{avg}}
+  &= \frac1L\sum_{k=-h}^{h} x_{n+k},\label{eq:mavg}\\
+  b_n^{\mathrm{med}}
+  &= \median\bigl\{x_{n-h},\dots,x_{n+h}\bigr\}.\label{eq:rmed}
+\end{align}
+At the ends the window is truncated to the samples that exist. If the truncated window has even length, the median is the average of the two central order statistics. Both filters are local: \(b_n\) depends only on the samples inside that window.
+
+The moving average is a linear smoother. A single large sample pulls every output whose window covers it, in proportion to \(1/L\). The running median is a nonlinear smoother. As long as fewer than half of the samples in the window are anomalous, the median stays with the background values.
+
+\begin{tcolorbox}[boxes,colback=black!2,colframe=black!45,title={Algorithm: moving-average or running-median background}]
+\small
+\textbf{Input:} series \(x_0,\dots,x_{N-1}\); odd window length \(L=2h+1\); choice of average or median.\\
+\textbf{Output:} background \(b\).
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=2pt]
+  \item For each \(n=0,\dots,N-1\), set \(\ell\leftarrow\max(0,n-h)\) and \(u\leftarrow\min(N-1,n+h)\).
+  \item Set \(b_n\) to the mean of \(\{x_\ell,\dots,x_u\}\), or to the median of that set.
+  \item Form the residual \(r\leftarrow x-b\) and score it as in \cref{sec:detect}.
+\end{enumerate}
+\end{tcolorbox}
+
+\subsection{\texorpdfstring{The moving-average bias \(AW/L\)}{The moving-average bias AW/L}}
+
+Take a rectangular plateau of height \(A\) and width \(W\), sitting on a constant background \(b^\star\). Place a window of length \(L\ge W\) at the centre of the plateau. The window then contains \(W\) samples equal to \(b^\star+A\) and \(L-W\) samples equal to \(b^\star\), so
+\begin{align}
+  b^{\mathrm{avg}}
+  &= \frac1L\Bigl(W(b^\star+A) + (L-W)b^\star\Bigr)\notag\\
+  &= b^\star + A\,\frac{W}{L}.\label{eq:mavgbias}
+\end{align}
+The bias is the anomaly area \(AW\) spread over the window. Lengthening \(L\) reduces the leak, and the leak remains positive for every finite \(L\). The moving average therefore has a trade in \(L\), and it has no length that ignores the plateau completely.
+
+The same spreading appears on the toy record of \cref{fig:cheapwindow}: \(W=\val{ChpToyW}\), \(A=\val{ChpToyA}\), and a flat background at height \(0\). At \(L=\val{ChpToyLsafe}=2W+1\) the average at the centre is \(\val{ChpToyAvgSafe}\), which is exactly \(AW/L=\val{ChpToyA}\cdot\val{ChpToyW}/\val{ChpToyLsafe}\). At \(L=\val{ChpToyLlong}=3W\) the centre has fallen only to \(\val{ChpToyAvgLong}\).
+
+A long average also flattens genuine background curvature, by the same averaging that dilutes the anomaly. The window length is therefore a trade: a short window follows the background and swallows the anomaly, and a long window dilutes the anomaly and swallows the curvature. \Cref{fig:cheapbias} shows that trade on the background of \cref{sec:ex2}, with the anomalies removed.
+
+\subsection{\texorpdfstring{A running median needs \(L>2W\)}{A running median needs L greater than 2W}}
+
+The median of \(L=2h+1\) numbers is unchanged if at most \(h\) of them are replaced by arbitrary values. That is the \(50\%\) breakdown of the median. For a contiguous plateau of width \(W\), the window at the plateau centre contains \(W\) anomalous samples. Those \(W\) samples occupy fewer than half the window precisely when
+\begin{equation}\label{eq:medrule}
+  W \;\le\; h \;=\; \frac{L-1}{2},
+  \qquad\text{that is,}\qquad
+  L \;\ge\; 2W+1.
+\end{equation}
+A window of length \(W\), or of length about \(1.5W\), still has the plateau in the majority, so the median sits on the plateau. The length that begins to work is a little more than twice the anomaly width. A guess of ``about \(W\)'' is too short; a guess of ``about \(2W\)'' is the right scale, and the odd length \(2W+1\) is the first odd window that meets \eqref{eq:medrule}.
+
+The same count written out on the toy plateau: \(W=\val{ChpToyW}\) and \(h=(L-1)/2\). The four windows in \cref{fig:cheapwindow} and \cref{tab:cheapwindow} are \(L=W\), \(L=\val{ChpToyLmid}\) (about \(1.5W\)), \(L=2W+1\) and \(L=3W\).
+
+\begin{itemize}
+  \item \textbf{\(L=\val{ChpToyLhalf}=W\).} The window at the centre is the plateau itself, all \(\val{ChpToyHalfCount}\) samples. The median is \(\val{ChpToyMedHalf}\), equal to the plateau height.
+  \item \textbf{\(L=\val{ChpToyLmid}\approx 1.5W\).} The window still contains \(\val{ChpToyW}\) plateau samples and only \(\val{ChpToyMidBgCount}\) background samples. The plateau is the majority, and the median is again \(\val{ChpToyMedMid}\).
+  \item \textbf{\(L=\val{ChpToyLsafe}=2W+1\).} The window contains \(\val{ChpToyW}\) plateau samples and \(\val{ChpToySafeBgCount}\) background samples. The background is now the majority, and the median drops to \(\val{ChpToyMedSafe}\).
+  \item \textbf{\(L=\val{ChpToyLlong}=3W\).} The background majority is larger still, \(\val{ChpToyLongBgCount}\) samples against \(\val{ChpToyW}\), and the median remains \(\val{ChpToyMedLong}\).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_window.pdf}
+\caption{An isolated plateau of width \(W=\val{ChpToyW}\) and height \(A=\val{ChpToyA}\) on a flat background, with no noise. Grey: the record. Black: the true background. Orange: running median. Blue: moving average. At \(L=W\) and \(L=\val{ChpToyLmid}\) the median sits on the plateau. At \(L=\val{ChpToyLsafe}=2W+1\) and \(L=\val{ChpToyLlong}=3W\) the median recovers the background. The moving average leaks a fraction \(W/L\) of the plateau at every length.}
+\label{fig:cheapwindow}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex7_window.tex}
+\caption{Centre value and whole-record RMSE of the two filters on the toy plateau of \cref{fig:cheapwindow}. The median RMSE falls to zero once \(L\ge 2W+1\). The average RMSE falls only slowly, because the leak \(AW/L\) remains.}
+\label{tab:cheapwindow}
+\end{table}
+
+\subsection{A long window cannot follow background curvature}
+
+The rule \(L\ge 2W+1\) asks for a long window whenever the anomaly is wide. A long window sees a long stretch of background, and if that stretch is curved the median of the window is no longer the background at the centre.
+
+The background of \cref{sec:ex2} has a trough at \(n=\val{ChpTrough}\), where \(b^\star=\val{ChpTroughBg}\). With no noise and no anomaly, a running median of length \(L=\val{ChpBiasL21}\) lifts that trough by \(\val{ChpBiasMedTrough21}\). At \(L=\val{ChpBiasL43}\) the lift is \(\val{ChpBiasMedTrough43}\). At \(L=\val{ChpBiasL63}\) it is \(\val{ChpBiasMedTrough63}\), and at \(L=\val{ChpBiasL83}\) it is \(\val{ChpBiasMedTrough83}\). The moving average lifts the same trough by \(\val{ChpBiasAvgTrough21}\), \(\val{ChpBiasAvgTrough43}\), \(\val{ChpBiasAvgTrough63}\) and \(\val{ChpBiasAvgTrough83}\) at those four lengths. \Cref{fig:cheapbias} shows the flattened trough and the RMSE of both filters as \(L\) grows.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_bias.pdf}
+\caption{Left: running medians of four lengths on the background of \cref{sec:ex2}, with no noise and no anomaly. The trough is filled in as \(L\) grows. Right: whole-record RMSE of the running median and the moving average against that background.}
+\label{fig:cheapbias}
+\end{figure}
+
+The two pressures therefore run in opposite directions. Rejecting a plateau of width \(W\) asks for \(L\ge 2W+1\). Following a trough whose width is comparable to that length asks for a shorter window. The IRLS smoother splits those two demands between two different controls: \(L_c\) is chosen longer than the anomaly and shorter than the background bend, and the \(D_2\) penalty lets the fit follow a straight slope and a gentle curve while the robust weights ignore the plateau.
+
+\subsection{A linear slope, and the ends of the record}
+
+On a straight line the interior calculation is simpler. The samples of a symmetric window on a linear ramp are symmetric about the centre sample, so both the mean and the median recover the centre value exactly. On the ramp \(b_n^\star=1+\val{ChpLineSlope}\,n\), with no noise, a window of length \(L=\val{ChpLineL}\) has interior RMSE \(\val{ChpLineMedInt}\) for the median and \(\val{ChpLineAvgInt}\) for the average, and the largest interior error of either filter is \(\val{ChpLineMedIntMax}\).
+
+The ends of the record use a truncated, one-sided window. At \(n=0\) a window of length \(L=\val{ChpLineL}\) has half-width \(h=(L-1)/2\), so the available samples are \(n=0,\dots,h\). Both filters return \(\val{ChpLineMed0}\) against a true value \(\val{ChpLineBg0}\). The bias is \(\val{ChpLineMed0Bias}\). A steep slope therefore produces a false residual at the ends even when the interior fit is exact.
+
+An anomaly sitting on that end makes the failure worse. \Cref{fig:cheapedge} shows a ramp of slope \(\val{ChpEdgeSlope}\) with a plateau of width \(W=\val{ChpEdgeW}\) and height \(\val{ChpEdgeA}\) centred at \(n=\val{ChpEdgeCentre}\). We expect a median window long enough to reject the plateau to be truncated at the left edge, and we expect the IRLS fit to follow the ramp because a straight line pays no \(D_2\) penalty.
+
+The scan selects \(L=\val{ChpEdgeMedL}\) for the median and \(L=\val{ChpEdgeAvgL}\) for the average. Even at those oracle lengths the median RMSE is \(\val{ChpEdgeRmseMed}\) and the average RMSE is \(\val{ChpEdgeRmseAvg}\). On the first \(40\) samples the median RMSE is \(\val{ChpEdgeRmseMedLeft}\). Huber IRLS is pulled into the edge plateau: its whole-record RMSE is \(\val{ChpEdgeRmseHuber}\), and the pull at the plateau centre is \(\val{ChpEdgePullHuber}\). The Tukey finish removes that pull, leaving \(\val{ChpEdgePullTukey}\), and the whole-record RMSE falls to \(\val{ChpEdgeRmseTukey}\). In the interior, samples \(80\) to \(559\), the median RMSE is \(\val{ChpEdgeRmseMedInt}\) and the Tukey RMSE is \(\val{ChpEdgeRmseTukeyInt}\): once the window is symmetric and the anomaly is gone, the median is close to the IRLS fit. The failure is concentrated at the end.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_edge.pdf}
+\caption{Left end of a ramp of slope \(\val{ChpEdgeSlope}\) with a plateau of width \(W=\val{ChpEdgeW}\) at \(n=\val{ChpEdgeCentre}\). The moving average and the running median are shown at their oracle window lengths. Both filters lift the left edge. Huber IRLS still climbs toward the plateau. The Tukey finish follows the ramp under the plateau.}
+\label{fig:cheapedge}
+\end{figure}
+
+\subsection{A plateau sitting in a trough}
+
+The next record puts a plateau of width \(W=\val{ChpCurvedW}\) and height \(\val{ChpCurvedA}\) at the trough \(n=\val{ChpCurvedCentre}\) of the background of \cref{sec:ex2}. Rejecting the plateau asks the median for a window of length at least \(\val{ChpCurvedTwoW}\). Following the trough asks for a shorter window, as \cref{fig:cheapbias} already showed. We expect the oracle median to compromise, filling the trough and still sitting a little high on the plateau, and we expect the IRLS fit with \(L_c=\val{ChpLc}\) to follow the trough because that cutoff is shorter than the background scale of about \(190\) samples and longer than the plateau.
+
+\Cref{fig:cheapcurved} shows the four fits. The scan selects \(L=\val{ChpCurvedMedL}\) for the median and \(L=\val{ChpCurvedAvgL}\) for the average. The median RMSE is \(\val{ChpCurvedRmseMed}\), and the pull at the trough is \(\val{ChpCurvedPullMed}\). At the rule length \(L=\val{ChpCurvedTwoW}\) the median RMSE is \(\val{ChpCurvedRmseMedRule}\) and the pull is \(\val{ChpCurvedPullMedRule}\). The average, at its own best length, has RMSE \(\val{ChpCurvedRmseAvg}\) and pull \(\val{ChpCurvedPullAvg}\). Huber IRLS still lags in the trough, with pull \(\val{ChpCurvedPullHuber}\) and RMSE \(\val{ChpCurvedRmseHuber}\). The Tukey finish reduces the pull to \(\val{ChpCurvedPullTukey}\) and the RMSE to \(\val{ChpCurvedRmseTukey}\).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_curved.pdf}
+\caption{A plateau of width \(W=\val{ChpCurvedW}\) in the trough of the background of \cref{sec:ex2}. The shaded band is the plateau. The moving average and the running median, each at its oracle window, fill the trough and lift into the plateau. Huber IRLS follows the trough more closely and still bows under the plateau. The Tukey finish stays with \(b^\star\).}
+\label{fig:cheapcurved}
+\end{figure}
+
+The median window that won the scan, \(L=\val{ChpCurvedMedL}\), is only a little longer than \(2W+1=\val{ChpCurvedTwoW}\). Lengthening it further would reject the plateau more completely and fill the trough more completely. The RMSE minimum sits at that compromise, and the compromise is still more than twice the Tukey error.
+
+\subsection{Two plateaus close together}
+
+A single plateau of width \(W\) is rejected by a median window of length \(2W+1\), provided the rest of that window is background. If a second plateau sits a few samples away, the window that covers the first plateau also covers part of the second, and the majority count changes.
+
+The record in \cref{fig:cheapcluster} has two plateaus of width \(W=\val{ChpClustW}\) and height \(\val{ChpClustA}\), centred at \(n=\val{ChpClustCOne}\) and \(n=\val{ChpClustCTwo}\), with a gap of \(\val{ChpClustGap}\) background samples between them. Each plateau alone would ask for \(L\ge\val{ChpClustTwoW}\). A window of that length, centred on the first plateau, contains \(\val{ChpClustAnomInWin}\) anomalous samples out of \(\val{ChpClustWinLen}\). The majority threshold is \(\val{ChpClustHalfWin}\) samples, so the anomalous count is past halfway and the median at that centre is pulled up by \(\val{ChpClustPullMedRuleOne}\). The two plateaus together occupy \(\val{ChpClustSpan}\) samples. Treating the pair as one anomaly, the rule \eqref{eq:medrule} asks for a window longer than twice that span.
+
+We expect the oracle median to choose a long window, to ride over both plateaus, and to lag the background slope through that stretch. The IRLS fit sees two plateaus of width \(\val{ChpClustW}\), each well below \(L_c=\val{ChpLc}\), with a gap of clean samples between them.
+
+The scan selects \(L=\val{ChpClustMedL}\) for the median, which is exactly \(2\cdot\val{ChpClustSpan}+1\), and \(L=\val{ChpClustAvgL}\) for the average. The median RMSE is \(\val{ChpClustRmseMed}\), with pulls \(\val{ChpClustPullMed1}\) and \(\val{ChpClustPullMed2}\) at the two centres. The average RMSE is \(\val{ChpClustRmseAvg}\). At the single-plateau rule length \(L=\val{ChpClustTwoW}\) the median RMSE is \(\val{ChpClustRmseMedRule}\). Huber IRLS still bows across the pair: RMSE \(\val{ChpClustRmseHuber}\), pulls \(\val{ChpClustPullHuber1}\) and \(\val{ChpClustPullHuber2}\). The Tukey finish drops the RMSE to \(\val{ChpClustRmseTukey}\) and the pulls to \(\val{ChpClustPullTukey1}\) and \(\val{ChpClustPullTukey2}\).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_cluster.pdf}
+\caption{Two plateaus of width \(W=\val{ChpClustW}\), separated by \(\val{ChpClustGap}\) samples, on the background of \cref{sec:ex2}. The shaded bands are the plateaus. The running median at its oracle length \(L=\val{ChpClustMedL}\) rides over the pair. Huber IRLS bows across both plateaus. The Tukey finish follows the background through the gap and under both plateaus.}
+\label{fig:cheapcluster}
+\end{figure}
+
+\subsection{A wide plateau, and the error as a function of \(L\)}
+
+A wide plateau forces the conflict into a single plot. The record in \cref{fig:cheapwide} uses the background of \cref{sec:ex2} and a plateau of width \(W=\val{ChpWideW}\) and height \(\val{ChpWideA}\) centred at \(n=\val{ChpWideCentre}\). The median rule asks for \(L\ge\val{ChpWideTwoW}\). A window of that length already covers a substantial fraction of the background trough that follows the plateau, so the curvature bias of \cref{fig:cheapbias} is in play at the same time.
+
+\Cref{fig:cheapwidescan} plots the background RMSE of both cheap filters against \(L\), with the Huber RMSE and the Tukey RMSE drawn as horizontal lines. We expect the median curve to fall as \(L\) grows through \(W\) and \(2W+1\), because the plateau occupies a smaller fraction of the window, and then to rise as the long window flattens the background. The IRLS errors do not depend on \(L\).
+
+The median curve reaches its minimum at \(L=\val{ChpWideMedL}\), where the RMSE is \(\val{ChpWideRmseMed}\) and the pull at the plateau centre is \(\val{ChpWidePullMed}\). At \(L=W=\val{ChpWideW}\) the median RMSE is \(\val{ChpWideRmseMedW}\) and the pull is \(\val{ChpWidePullMedW}\): the window sits on the plateau. At the rule length \(L=\val{ChpWideTwoW}\) the RMSE is \(\val{ChpWideRmseMedRule}\) and the pull is \(\val{ChpWidePullMedRule}\). At \(L=\val{ChpWideLlong}\) the RMSE has risen again to \(\val{ChpWideRmseMedLong}\). The average curve has its own minimum at \(L=\val{ChpWideAvgL}\), with RMSE \(\val{ChpWideRmseAvg}\). Huber IRLS has RMSE \(\val{ChpWideRmseHuber}\). The Tukey finish has RMSE \(\val{ChpWideRmseTukey}\) and pull \(\val{ChpWidePullTukey}\). Every point on the median curve lies above the Tukey line.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_wide.pdf}
+\caption{A plateau of width \(W=\val{ChpWideW}\) on the background of \cref{sec:ex2}. The shaded band is the plateau. The moving average and the running median, at their oracle lengths, lift into the plateau and then lag the trough. Huber IRLS still bows under the plateau. The Tukey finish follows \(b^\star\).}
+\label{fig:cheapwide}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_wide_scan.pdf}
+\caption{Background RMSE against window length \(L\) for the wide-plateau record of \cref{fig:cheapwide}. The dotted guides mark \(L=W\) and \(L=2W+1\). The marker is the oracle median length. The two horizontal lines are the Huber and Tukey RMSEs, which do not depend on \(L\).}
+\label{fig:cheapwidescan}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\input{generated/ex7_wide_scan.tex}
+\caption{Selected window lengths on the wide-plateau record. The pull is \(b_n-b_n^\star\) at the plateau centre \(n=\val{ChpWideCentre}\). Lengthening the window reduces the pull and, past the oracle length, increases the RMSE because the background curvature is flattened.}
+\label{tab:cheapwide}
+\end{table}
+
+The next section returns to plateaus and asks a different question: how wide a plateau the IRLS smoother itself can reject, as a function of \(L_c\). The scan here is the cheaper filter's version of the same width constraint.
+
+\subsection{A nearly flat record with one spike}
+
+The four records above are chosen to stress the cheap filters, so we also show a record on which they are enough. The background is the slow curve \(b_n^\star=2+\val{ChpFairAmp}\sin(2\pi n/\val{ChpFairPeriod})\), with a single spike of height \(\val{ChpFairA}\) at \(n=\val{ChpFairCentre}\). The background has no tight trough, and the spike is isolated.
+
+\Cref{fig:cheapfair} overlays the fits. The scan selects \(L=\val{ChpFairAvgL}\) for the average and \(L=\val{ChpFairMedL}\) for the median. The average RMSE is \(\val{ChpFairRmseAvg}\), the median RMSE is \(\val{ChpFairRmseMed}\), and the Tukey RMSE is \(\val{ChpFairRmseTukey}\). The spike leak of the average is about \(A/L=\val{ChpFairAvgLeak}\), and the pull at the spike is \(\val{ChpFairPullAvg}\). On this record the long average has the smallest RMSE of the three fits: the background is almost linear on the scale of the window, the spike is one sample wide, and a long average dilutes that one sample while averaging the noise. A running median of length \(\val{ChpFairMedL}\) is close as well. A short median of length \(11\) has RMSE \(\val{ChpFairRmseMedRule}\), because the short window follows noise.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_fair.pdf}
+\caption{A slow background with one spike at \(n=\val{ChpFairCentre}\). The moving average, the running median and the Tukey finish all follow \(b^\star\). On this record the cheap filters are enough.}
+\label{fig:cheapfair}
+\end{figure}
+
+\subsection{When the cheap filter is enough}
+
+\Cref{tab:cheapsummary} collects the oracle window lengths and the RMSEs of the five records.
+
+\begin{table}[ht]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\input{generated/ex7_summary.tex}
+\caption{Oracle window lengths and whole-record background RMSE. The cheap-filter lengths are the odd \(L\) that minimise RMSE against \(b^\star\). IRLS uses \(L_c=\val{ChpLc}\) on every record.}
+\label{tab:cheapsummary}
+\end{table}
+
+A moving average or a running median is a reasonable background when the background is slowly varying on the scale of the window, the anomalies are isolated and narrower than half the window, and the ends of the record are either unimportant or padded. In that regime the median window can sit near \(2W+1\), the residual keeps the anomalies, and the extra machinery of IRLS buys little.
+
+The IRLS fit is the one to use when those conditions fail. A trough or a crest whose width is comparable to \(2W\) is flattened by any median window long enough to reject the anomaly. Two anomalies closer than a window length act as one wider anomaly. A steep slope biases a truncated window at the ends. A wide anomaly forces a long window, and the long window then loses the background. In each of those cases the smoother of this chapter still has a cutoff \(L_c\) that can sit between the anomaly width and the background scale, and a \(D_2\) penalty that follows a slope and a gentle curve.
 
 \section{Flat-top plateau anomalies}\label{sec:plateau}
 
@@ -1213,6 +1416,8 @@ The scripts set this value exactly. The factor is \(h^3\), not \(h^4\): the data
   \max_n \bigl|b^{\mathrm{new}}_n-b_n\bigr|.
 \end{equation}
 The iteration stops when the single biggest-moving sample has stopped moving. An \(\ell_2\) average would dilute a local movement under an anomaly across the whole record. Use a tolerance between \(10^{-3}\hat\sigma\) and \(10^{-4}\hat\sigma\), for example \(10^{-4}\hat\sigma\). That threshold sits well below one noise standard deviation, so the residual \(z\)-scores have already settled, and it remains safely above \texttt{float32} rounding noise. A bare threshold such as \(10^{-8}\) depends on the units of the signal and is unreachable in \texttt{float32}. Then run the Tukey finish from the Huber solution with the same stopping rule. On the records of this chapter, Huber typically takes on the order of \(5\) to \(15\) solves and the Tukey finish takes a handful more. Always warm-start Tukey from Huber.
+
+If a running median is used as the background estimator, choose an odd window \(L\ge 2W+1\), where \(W\) is the width of the longest anomaly that must stay out of \(b\). Lengthen \(L\) further only while the background remains nearly linear on that scale. Truncated windows at the ends of a sloping record are biased, so inspect or pad the ends. \Cref{sec:cheap} shows the records on which a single \(L\) cannot meet both the width rule and the curvature constraint.
 
 For detection, form \(r=x-b\). A pointwise spike is flagged when \(|r_n|/\hat\sigma\) exceeds \(3\) or \(4\). A bump or an oscillation is scored by the multi-scale window energy \(E(n,L)\) of \eqref{eq:energy}, with a working cut
 \begin{equation}\label{eq:checknlp}
