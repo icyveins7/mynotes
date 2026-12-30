@@ -3,10 +3,11 @@
 
 Every number, table and figure in the cheap-filter section of Chapter 2 is
 written here. Window lengths are odd. Ends use a truncated window.
-The primary cheap-filter window is the practical rule L = 2W+1, with W the
-width of the widest anomaly. The same length is used for the moving average,
-so the two filters are compared on one window. An oracle scan over L, which
-minimises RMSE against the true background, is retained only as an upper bound.
+The primary cheap-filter window is the larger of 2W+1 and the odd moving-average
+length whose -3 dB cutoff wavelength is closest to the IRLS cutoff Lc. The
+same length is used for the moving average and the running median. An oracle
+scan over L, which minimises RMSE against the true background, is retained
+only as an upper bound.
 """
 import numpy as np
 import matplotlib
@@ -81,13 +82,53 @@ def scan_filter(x, bg, filt, lengths):
     return best_L, best_e, best_b, curve
 
 
+def mavg_gain(L, omega):
+    omega = np.asarray(omega, float)
+    return np.sin(L * omega / 2.0) / (L * np.sin(omega / 2.0))
+
+
+def mavg_m3db_wavelength(L):
+    """Wavelength at which the moving-average gain first falls to 1/sqrt(2)."""
+    target = 1.0 / np.sqrt(2.0)
+    # Gain falls monotonically from 1 to 0 between omega=0 and the first zero.
+    lo, hi = 1e-6, 2.0 * np.pi / L
+    if mavg_gain(L, hi) > target:
+        return np.nan
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if mavg_gain(L, mid) > target:
+            lo = mid
+        else:
+            hi = mid
+    return 2.0 * np.pi / (0.5 * (lo + hi))
+
+
+def smooth_length(Lc):
+    best = None
+    for L in odd_range(3, 201):
+        wave = mavg_m3db_wavelength(L)
+        if not np.isfinite(wave):
+            continue
+        err = abs(wave - Lc)
+        if best is None or err < best[0]:
+            best = (err, L, wave)
+    return best[1], best[2]
+
+
+LSMOOTH, LSMOOTH_WAVE = smooth_length(LC)
+
+
+def practical_length(W):
+    return max(2 * int(W) + 1, LSMOOTH)
+
+
 def fit_bundle(x, bg, W, lengths=None):
     if lengths is None:
         lengths = odd_range(SCAN_LO, SCAN_HI)
     irls = irls_pair(x)
     Lm, em, bm, curve_m = scan_filter(x, bg, running_median, lengths)
     La, ea, ba, curve_a = scan_filter(x, bg, moving_average, lengths)
-    Lrule = 2 * int(W) + 1
+    Lrule = practical_length(W)
     bm_rule = running_median(x, Lrule)
     ba_rule = moving_average(x, Lrule)
     return dict(
@@ -129,8 +170,8 @@ def plot_comparison(path, n, x, bg, bundle, title, vlines=(), xlim=None, ylim=No
     fig, ax = plt.subplots(5, 1, figsize=(6.4, 7.6), sharex=True)
     rows = [
         (None, None, 'raw record and true background'),
-        (bundle['ba_rule'], 'C0', rf'moving average, $L={bundle["Lrule"]}=2W+1$'),
-        (bundle['bm_rule'], 'C1', rf'running median, $L={bundle["Lrule"]}=2W+1$'),
+        (bundle['ba_rule'], 'C0', rf'moving average, $L={bundle["Lrule"]}$'),
+        (bundle['bm_rule'], 'C1', rf'running median, $L={bundle["Lrule"]}$'),
         (b_h, 'C3', 'Huber IRLS'),
         (b_t, 'C2', r'Huber$\to$Tukey'),
     ]
@@ -168,6 +209,15 @@ mac.add('ChpLc', r(LC, 0))
 mac.add('ChpLam', r(lambda_from_Lc(LC), 1))
 mac.add('ChpScanLo', str(SCAN_LO))
 mac.add('ChpScanHi', str(SCAN_HI))
+wc = 2.0 * np.pi / LC
+mac.add('ChpSmoothL', str(LSMOOTH))
+mac.add('ChpSmoothWave', r(LSMOOTH_WAVE, 2))
+mac.add('ChpSmoothGain', r(mavg_gain(LSMOOTH, wc), 4))
+mac.add('ChpMthree', r(1.0 / np.sqrt(2.0), 4))
+for Lnb in (LSMOOTH - 2, LSMOOTH + 2):
+    mac.add(f'ChpSmoothGain{Lnb}', r(mavg_gain(Lnb, wc), 4))
+    mac.add(f'ChpSmoothWave{Lnb}', r(mavg_m3db_wavelength(Lnb), 2))
+    mac.add(f'ChpSmoothLnb{Lnb}', str(Lnb))
 
 # ---------------------------------------------------------------------------
 # Window-length toy: isolated plateau, no noise
@@ -274,7 +324,7 @@ plt.close(fig)
 # linear-trend edge bias, no noise, slope matching the edge example
 slope = 0.012
 bg_line = 1.0 + slope * n
-L_edge = 2 * 17 + 1  # rule length of the edge example, W = 17
+L_edge = practical_length(17)  # practical length of the edge example, W = 17
 med_line = running_median(bg_line, L_edge)
 avg_line = moving_average(bg_line, L_edge)
 mac.add('ChpLineSlope', r(slope, 3))
@@ -337,7 +387,7 @@ mac.add('ChpClustCTwo', str(c2))
 mac.add('ChpClustSpan', str(span))
 mac.add('ChpClustTwoW', str(2 * Wb + 1))
 add_fit_macros(mac, 'Clust', bun_b, bg_ex2, [c1, c2])
-# a window of length 2W+1 centred on the first plateau
+# the practical window centred on the first plateau
 L_rule_b = bun_b['Lrule']
 med_rule_b = bun_b['bm_rule']
 half_rule = L_rule_b // 2
@@ -435,7 +485,7 @@ ax.axhline(bun_d['rmse_h'], color='C3', lw=1.0, ls='--', label='Huber IRLS')
 ax.axvline(Wd, color='0.5', lw=0.7, ls=':')
 ax.axvline(2 * Wd + 1, color='0.5', lw=0.7, ls=':')
 ax.plot([bun_d['Lrule']], [bun_d['em_rule']], 'C1', marker='s', ms=5,
-        label=rf'median at $L={bun_d["Lrule"]}=2W+1$')
+        label=rf'median at practical $L={bun_d["Lrule"]}$')
 ax.plot([bun_d['Lm']], [bun_d['em']], 'C1', marker='o', ms=5, mfc='none',
         label=rf'oracle median, $L={bun_d["Lm"]}$')
 ax.set_xlabel('window length $L$')
@@ -494,9 +544,9 @@ fig, ax = plt.subplots(figsize=(6.4, 2.8))
 ax.plot(n, xf, color='0.75', lw=0.5, label='raw $x$')
 ax.plot(n, bg_f, 'k', lw=1.05, label=r'true background $b^\star$')
 ax.plot(n, bun_f['ba_rule'], 'C0', lw=1.05,
-        label=rf'average, $L={bun_f["Lrule"]}=2W+1$')
+        label=rf'average, $L={bun_f["Lrule"]}$')
 ax.plot(n, bun_f['bm_rule'], 'C1', lw=1.05,
-        label=rf'median, $L={bun_f["Lrule"]}=2W+1$')
+        label=rf'median, $L={bun_f["Lrule"]}$')
 ax.plot(n, bun_f['irls']['b_h'], 'C3', lw=1.05, label='Huber IRLS')
 ax.plot(n, bun_f['irls']['b_t'], 'C2', lw=1.15, label=r'Huber$\to$Tukey')
 ax.axvline(cf, color='0.85', lw=0.6, zorder=0)
@@ -564,6 +614,6 @@ report('edge', bun_c)
 report('wide', bun_d)
 report('fair', bun_f)
 print('trough', trough, 'bg', bg_ex2[trough])
-print('cluster span', span, 'anom in 2W+1 window at c1', n_anom_win,
+print('cluster span', span, 'anom in practical window at c1', n_anom_win,
       'centres', c1, c2)
 print('line edge bias med/avg', med_line[0] - bg_line[0], avg_line[0] - bg_line[0])
