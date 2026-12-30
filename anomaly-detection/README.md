@@ -2,7 +2,7 @@
 
 Writing style and repo workflow: see the root [`AGENTS.md`](../AGENTS.md).
 
-Living notes on non-ML anomaly detection for 1D signals. Each chapter covers one method. Chapter 1 is the problem statement. Chapter 2 is Huber IRLS robust Whittaker smoothing for background removal, including a comparison with moving-average and running-median backgrounds, flat-top plateau anomalies, the height-versus-width scaling of a plateau bow, and a P-spline rescue for `float32` solvers. Chapter 3 is Charbonnier / Pseudo-Huber IRLS: the same smoother with a smooth, strictly convex loss.
+Living notes on non-ML anomaly detection for 1D signals. Each chapter covers one method. Chapter 1 is the problem statement. Chapter 2 is Huber IRLS robust Whittaker smoothing for background removal, including a comparison with moving-average and running-median backgrounds, two overlapping Gaussian bumps, flat-top plateau anomalies, the height-versus-width scaling of a plateau bow, and a P-spline rescue for `float32` solvers. Chapter 3 is Charbonnier / Pseudo-Huber IRLS: the same smoother with a smooth, strictly convex loss.
 
 Contents
 - `anomaly_detection.pdf`: the compiled notes (not stored in git; attached to the GitHub release)

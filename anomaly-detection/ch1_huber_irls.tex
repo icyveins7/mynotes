@@ -694,7 +694,7 @@ The practical length on a record is then
 \begin{equation}\label{eq:practL}
   L \;=\; \max\bigl(2W+1,\,\val{ChpSmoothL}\bigr),
 \end{equation}
-with \(W\) the width of the widest anomaly. When the anomaly is narrow, the smoothing length sets \(L\). When the anomaly is wide, the rejection minimum sets \(L\). On the five records below, that rule gives \(L=\val{ChpCurvedRuleL}\) in the trough, \(L=\val{ChpClustRuleL}\) for the nearby pair, \(L=\val{ChpEdgeRuleL}\) at the edge, \(L=\val{ChpWideRuleL}\) for the wide plateau, and \(L=\val{ChpFairRuleL}\) for the spike.
+with \(W\) the width of the widest anomaly. When the anomaly is narrow, the smoothing length sets \(L\). When the anomaly is wide, the rejection minimum sets \(L\). On the six records below, that rule gives \(L=\val{ChpCurvedRuleL}\) in the trough, \(L=\val{ChpClustRuleL}\) for the nearby plateaus, \(L=\val{ChpBumpRuleL}\) for the overlapping bumps, \(L=\val{ChpEdgeRuleL}\) at the edge, \(L=\val{ChpWideRuleL}\) for the wide plateau, and \(L=\val{ChpFairRuleL}\) for the spike.
 
 \subsection{A long window cannot follow background curvature}
 
@@ -768,6 +768,71 @@ At \(L=\val{ChpClustRuleL}\) the median RMSE is \(\val{ChpClustRmseMedRule}\), w
 
 Even at its best possible window, chosen with knowledge of the true background, which is unavailable in practice, the median RMSE is \(\val{ChpClustRmseMed}\) at \(L=\val{ChpClustMedL}\). That oracle length equals \(2\cdot\val{ChpClustSpan}+1\), the rule one would write after treating the pair as a single anomaly of span \(\val{ChpClustSpan}\). The pulls at the two centres fall to \(\val{ChpClustPullMed1}\) and \(\val{ChpClustPullMed2}\), and the long window then lags the background through that stretch. The oracle RMSE is still above the Huber RMSE \(\val{ChpClustRmseHuber}\) and well above the Tukey RMSE.
 
+\subsection{Two overlapping Gaussian bumps}
+
+The two plateaus above still have a gap of background samples between them. A pair of smooth bumps can sit so close that the tails overlap, and the record then stays above the background through the space between the peaks. The median window sized for one bump then sees one raised stretch.
+
+A Gaussian bump has no hard edges, so the width \(W\) has to be defined. We take \(W\) to be the number of samples on which an isolated bump of this shape is at least half its peak height. Write the isolated bump as
+\begin{equation}\label{eq:gaussbump}
+  a_n
+  \;=\;
+  A\exp\Bigl(-\tfrac12\bigl((n-n_0)/s\bigr)^2\Bigr).
+\end{equation}
+The half-height condition \(a_n\ge A/2\) is
+\begin{align}
+  \exp\Bigl(-\tfrac12\bigl((n-n_0)/s\bigr)^2\Bigr)
+  &\ge \tfrac12
+  \cmt{divide by the peak height \(A\)}\\
+  -\tfrac12\bigl((n-n_0)/s\bigr)^2
+  &\ge \ln\tfrac12
+  \cmt{take the logarithm; both sides are negative}\\
+  \bigl((n-n_0)/s\bigr)^2
+  &\le 2\ln 2
+  \cmt{multiply by \(-2\) and reverse the inequality}\\
+  \lvert n-n_0\rvert
+  &\le s\sqrt{2\ln 2}.
+  \cmt{take the positive square root}\label{eq:gaussfwhm}
+\end{align}
+The continuous full width at half maximum is therefore \(2s\sqrt{2\ln 2}\). With \(s=\val{ChpBumpS}\) one has \(\sqrt{2\ln 2}=\val{ChpBumpSqrtTwoLnTwo}\), so the continuous half-width is \(\val{ChpBumpS}\cdot\val{ChpBumpSqrtTwoLnTwo}=\val{ChpBumpContHalf}\) samples. On the integer grid the sample seven steps from the centre still has height \(\val{ChpBumpAtSeven}\), which is above \(A/2=\val{ChpBumpHalfHt}\), and the sample eight steps away has height \(\val{ChpBumpAtEight}\), which is below it. An isolated bump centred at \(n=\val{ChpBumpCOne}\) therefore occupies \(n=\val{ChpBumpLo},\dots,\val{ChpBumpHi}\) at half height, and \(W=\val{ChpBumpW}\). That is the same standard deviation as the Gaussian bump of \cref{sec:ex2}.
+
+The record in \cref{fig:cheapbumps} is the background of \cref{sec:ex2} plus two copies of this bump, centred at \(n=\val{ChpBumpCOne}\) and \(n=\val{ChpBumpCTwo}\). The centres are \(\val{ChpBumpSep}\) samples apart. The dashed and dotted curves on the top panel are the two isolated bumps, each added to \(b^\star\). The shaded bands are the half-height supports of those two isolated bumps.
+
+At the midpoint \(n=\val{ChpBumpMid}\) each centre is \(\val{ChpBumpDistMid}\) samples away, so each bump contributes
+\begin{align}
+  a_{\mathrm{mid}}
+  &= \val{ChpBumpA}\,\exp\Bigl(-\tfrac12\bigl(\val{ChpBumpDistMid}/\val{ChpBumpS}\bigr)^2\Bigr)\notag\\
+  &= \val{ChpBumpA}\,\exp\bigl(-\tfrac12\cdot\val{ChpBumpDistMid}^2/\val{ChpBumpS}^2\bigr)
+  \cmt{square the ratio}\\
+  &= \val{ChpBumpA}\,\exp\bigl(-\val{ChpBumpDistMid}^2/(2\cdot\val{ChpBumpS}^2)\bigr)
+  \cmt{clear the remaining factor \(\tfrac12\)}\\
+  &= \val{ChpBumpA}\,\exp(-8/9)
+  \cmt{\(8^2=64\) and \(2\cdot 6^2=72\), so \(64/72=8/9\)}\\
+  &= \val{ChpBumpOneMid}.
+  \label{eq:bumpmid}
+\end{align}
+The two contributions add, and the fused anomaly at the midpoint is \(\val{ChpBumpSumMid}\). The background there is \(\val{ChpBumpBgMid}\), so the noiseless record sits at \(\val{ChpBumpNoiselessMid}\). The two peaks of the sum lie at \(n=\val{ChpBumpPeakOne}\) and \(n=\val{ChpBumpPeakTwo}\), one sample inward from the centres, because each tail lifts its neighbour. The peak height is \(\val{ChpBumpPeakHt}\). Between those peaks the sum falls only to \(\val{ChpBumpSumMid}\), which is still well above the background.
+
+A practitioner who expects isolated bumps of this shape takes \(W=\val{ChpBumpW}\). Then \(2W+1=\val{ChpBumpTwoW}\). The smoothing length \(\val{ChpSmoothL}\) is larger, and the practical rule \eqref{eq:practL} uses \(L=\val{ChpBumpRuleL}\).
+
+A window of length \(\val{ChpBumpRuleL}\), centred at \(n=\val{ChpBumpCOne}\), contains \(\val{ChpBumpAnomInWin}\) samples on which the fused anomaly is at least half of one bump's height, out of \(\val{ChpBumpWinLen}\). The majority threshold is \(\val{ChpBumpHalfWin}\) samples, so the elevated count is past halfway and the median at that centre is pulled up by \(\val{ChpBumpPullMedRule1}\). The same half-height rule applied to the sum of the two bumps gives a fused width \(\val{ChpBumpFusedW}\), spanning \(n=\val{ChpBumpFusedLo},\dots,\val{ChpBumpFusedHi}\). Treating the pair as one anomaly, the rule \eqref{eq:medrule} asks for a window of length at least \(\val{ChpBumpFusedTwoW}\). The width of one bump therefore understates the window this record needs.
+
+We expect the practical median to sit on the fused pair, because a window of length \(\val{ChpBumpRuleL}\) centred on one peak still covers most of the other. The IRLS fit is given \(L_c=\val{ChpLc}\), which is longer than the fused width \(\val{ChpBumpFusedW}\).
+
+At \(L=\val{ChpBumpRuleL}\) the median RMSE is \(\val{ChpBumpRmseMedRule}\), with pulls \(\val{ChpBumpPullMedRule1}\) and \(\val{ChpBumpPullMedRule2}\) at the two centres and \(\val{ChpBumpPullMedRuleMid}\) at the midpoint. The average at the same length has RMSE \(\val{ChpBumpRmseAvgRule}\) and pulls \(\val{ChpBumpPullAvgRule1}\), \(\val{ChpBumpPullAvgRuleMid}\) and \(\val{ChpBumpPullAvgRule2}\). On the same background and the same noise, one isolated bump of this shape has median RMSE \(\val{ChpBumpIsoRmseMed}\) at that length, and the pull at its centre is \(\val{ChpBumpIsoPullMed}\). The half-height width leaves the tails outside \(W\), so even one bump is still pulled at this length, and the overlapping pair is pulled further still.
+
+Huber IRLS is pulled up across the fused stretch: RMSE \(\val{ChpBumpRmseHuber}\), pulls \(\val{ChpBumpPullHuber1}\) and \(\val{ChpBumpPullHuber2}\) at the centres and \(\val{ChpBumpPullHuberMid}\) at the midpoint. Those pulls are a large fraction of the bump height \(\val{ChpBumpA}\). The Tukey finish drops the RMSE to \(\val{ChpBumpRmseTukey}\) and the pulls to \(\val{ChpBumpPullTukey1}\), \(\val{ChpBumpPullTukeyMid}\) and \(\val{ChpBumpPullTukey2}\).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_cheap_bumps.pdf}
+\caption{Two Gaussian bumps of height \(A=\val{ChpBumpA}\) and standard deviation \(s=\val{ChpBumpS}\), centred \(\val{ChpBumpSep}\) samples apart, on the background of \cref{sec:ex2}. The dashed and dotted curves on the top panel are the two isolated bumps. The shaded bands are their half-height supports. The moving average and the running median are shown at the practical length \(L=\val{ChpBumpRuleL}\), sized from the half-height width of one bump. The median sits on the fused pair, because the record never returns to the background between the peaks. Huber IRLS bows across both bumps. The Tukey finish stays closer to \(b^\star\).}
+\label{fig:cheapbumps}
+\end{figure}
+
+If the window is sized from the fused width instead, \(W=\val{ChpBumpFusedW}\) and \(2W+1=\val{ChpBumpFusedTwoW}\), so \eqref{eq:practL} uses \(L=\val{ChpBumpFusedL}\). A window of that length centred at \(n=\val{ChpBumpCOne}\) contains \(\val{ChpBumpFusedAnomInWin}\) half-height samples, against a majority threshold of \(\val{ChpBumpFusedHalfWin}\). The half-height count is now just under halfway. The median RMSE falls to \(\val{ChpBumpFusedRmseMed}\), and the pulls at the two centres and the midpoint fall to \(\val{ChpBumpFusedPullMed1}\), \(\val{ChpBumpFusedPullMed2}\) and \(\val{ChpBumpFusedPullMedMid}\). The longer window still lags the sloping background through this stretch. That RMSE remains above the Huber RMSE \(\val{ChpBumpRmseHuber}\) and well above the Tukey RMSE.
+
+Even at its best possible window, chosen with knowledge of the true background, which is unavailable in practice, the median RMSE is \(\val{ChpBumpRmseMed}\) at \(L=\val{ChpBumpMedL}\). The pulls at the two centres fall to \(\val{ChpBumpPullMed1}\) and \(\val{ChpBumpPullMed2}\). The oracle RMSE is still above the Huber RMSE \(\val{ChpBumpRmseHuber}\) and well above the Tukey RMSE.
+
 \subsection{A wide plateau, and the error as a function of \(L\)}
 
 A wide plateau forces the conflict into a single plot. The record in \cref{fig:cheapwide} uses the background of \cref{sec:ex2} and a plateau of width \(W=\val{ChpWideW}\) and height \(\val{ChpWideA}\) centred at \(n=\val{ChpWideCentre}\). The median rule asks for \(L\ge\val{ChpWideTwoW}\). That minimum is longer than the smoothing length \(\val{ChpSmoothL}\), so the practical rule \eqref{eq:practL} uses \(L=\val{ChpWideRuleL}\). A window of that length already covers a substantial fraction of the background trough that follows the plateau, so the curvature bias of \cref{fig:cheapbias} is in play at the same time.
@@ -803,7 +868,7 @@ The next section returns to plateaus and asks a different question: how wide a p
 
 \subsection{A nearly flat record with one spike}
 
-The four records above are chosen to stress the cheap filters, so we also show a record whose background is slow and whose anomaly is a single spike. The background is \(b_n^\star=2+\val{ChpFairAmp}\sin(2\pi n/\val{ChpFairPeriod})\), with a spike of height \(\val{ChpFairA}\) at \(n=\val{ChpFairCentre}\). The spike occupies one sample, so \(W=\val{ChpFairW}\) and the rejection minimum is \(2W+1=3\). The practical rule \eqref{eq:practL} uses the smoothing length instead, \(L=\val{ChpFairRuleL}\).
+The five records above are chosen to stress the cheap filters, so we also show a record whose background is slow and whose anomaly is a single spike. The background is \(b_n^\star=2+\val{ChpFairAmp}\sin(2\pi n/\val{ChpFairPeriod})\), with a spike of height \(\val{ChpFairA}\) at \(n=\val{ChpFairCentre}\). The spike occupies one sample, so \(W=\val{ChpFairW}\) and the rejection minimum is \(2W+1=3\). The practical rule \eqref{eq:practL} uses the smoothing length instead, \(L=\val{ChpFairRuleL}\).
 
 \Cref{fig:cheapfair} overlays the fits at that length. The median RMSE is \(\val{ChpFairRmseMedRule}\) and the pull at the spike is \(\val{ChpFairPullMedRule}\). The average RMSE is \(\val{ChpFairRmseAvgRule}\). The noiseless leak of a one-sample spike through an average of length \(L\) is \(A/L=\val{ChpFairAvgLeak}\), and the measured pull is \(\val{ChpFairPullAvgRule}\). Huber IRLS has RMSE \(\val{ChpFairRmseHuber}\) and the Tukey finish has RMSE \(\val{ChpFairRmseTukey}\). The practical average is close to both IRLS fits: its RMSE is \(\val{ChpFairRmseAvgRule}\), against \(\val{ChpFairRmseHuber}\) for Huber. The practical median has the larger error \(\val{ChpFairRmseMedRule}\). On this record the cheap average is a usable background, and the median is usable if one accepts a noisier curve.
 
@@ -818,7 +883,7 @@ Even at its best possible window, chosen with knowledge of the true background, 
 
 \subsection{When the cheap filter is enough}
 
-\Cref{tab:cheapsummary} collects the practical-length RMSEs, the oracle median RMSE, and the IRLS RMSEs of the five records.
+\Cref{tab:cheapsummary} collects the practical-length RMSEs, the oracle median RMSE, and the IRLS RMSEs of the six records.
 
 \begin{table}[ht]
 \centering
@@ -829,11 +894,11 @@ Even at its best possible window, chosen with knowledge of the true background, 
 \label{tab:cheapsummary}
 \end{table}
 
-On the four stress records of \cref{tab:cheapsummary}, the practical median and the practical average both have a larger background RMSE than Huber IRLS, and a larger RMSE than the Tukey finish. The spike record is the one whose background is slow and whose anomaly is isolated. There the practical average has RMSE \(\val{ChpFairRmseAvgRule}\), close to the Huber value \(\val{ChpFairRmseHuber}\) and the Tukey value \(\val{ChpFairRmseTukey}\). The practical median has RMSE \(\val{ChpFairRmseMedRule}\). The mapping does not change which method has the smallest RMSE on any of the five records: Tukey is smallest on the four stress records, and Huber is smallest on the spike record, with the practical average close behind.
+On the five stress records of \cref{tab:cheapsummary}, the practical median and the practical average both have a larger background RMSE than Huber IRLS, and a larger RMSE than the Tukey finish. The spike record is the one whose background is slow and whose anomaly is isolated. There the practical average has RMSE \(\val{ChpFairRmseAvgRule}\), close to the Huber value \(\val{ChpFairRmseHuber}\) and the Tukey value \(\val{ChpFairRmseTukey}\). The practical median has RMSE \(\val{ChpFairRmseMedRule}\). The mapping does not change which method has the smallest RMSE on any of the six records: Tukey is smallest on the five stress records, and Huber is smallest on the spike record, with the practical average close behind.
 
 A moving average or a running median is a reasonable background when the anomalies are isolated and narrow, the background is slowly varying on the scale of \(L_c\), and the ends of the record are either unimportant or padded. The practical window is then the smoothing length matched to \(L_c\), which is already longer than \(2W+1\). On the spike record that window leaves the spike in the residual and brings the average RMSE down to \(\val{ChpFairRmseAvgRule}\). The extra machinery of IRLS buys little on that record.
 
-The IRLS fit is the one to use when those conditions fail. A trough or a crest whose width is comparable to the practical window is flattened by any median window long enough to reject the anomaly. Two anomalies closer than a window length act as one wider anomaly, and the practical window then sits on both. A steep slope biases a truncated window at the ends. A wide anomaly forces a long window, and the long window then loses the background. In each of those cases the smoother of this chapter still has a cutoff \(L_c\) that can sit between the anomaly width and the background scale, and a \(D_2\) penalty that follows a slope and a gentle curve. Plain Huber can still be pulled into a plateau at an edge; the Tukey finish is the step that removes that pull.
+The IRLS fit is the one to use when those conditions fail. A trough or a crest whose width is comparable to the practical window is flattened by any median window long enough to reject the anomaly. Two anomalies closer than a window length act as one wider anomaly, and the practical window then sits on both. Two overlapping bumps do the same thing, and the record never returns to the background between the peaks. A steep slope biases a truncated window at the ends. A wide anomaly forces a long window, and the long window then loses the background. In each of those cases the smoother of this chapter still has a cutoff \(L_c\) that can sit between the anomaly width and the background scale, and a \(D_2\) penalty that follows a slope and a gentle curve. Plain Huber can still be pulled into a plateau at an edge, and into a fused pair of bumps; the Tukey finish is the step that removes most of that pull.
 
 \section{Flat-top plateau anomalies}\label{sec:plateau}
 
@@ -1462,7 +1527,7 @@ The scripts set this value exactly. The factor is \(h^3\), not \(h^4\): the data
 \end{equation}
 The iteration stops when the single biggest-moving sample has stopped moving. An \(\ell_2\) average would dilute a local movement under an anomaly across the whole record. Use a tolerance between \(10^{-3}\hat\sigma\) and \(10^{-4}\hat\sigma\), for example \(10^{-4}\hat\sigma\). That threshold sits well below one noise standard deviation, so the residual \(z\)-scores have already settled, and it remains safely above \texttt{float32} rounding noise. A bare threshold such as \(10^{-8}\) depends on the units of the signal and is unreachable in \texttt{float32}. Then run the Tukey finish from the Huber solution with the same stopping rule. On the records of this chapter, Huber typically takes on the order of \(5\) to \(15\) solves and the Tukey finish takes a handful more. Always warm-start Tukey from Huber.
 
-If a running median is used as the background estimator, take \(L=\max(2W+1,L_{\mathrm{smooth}})\), where \(W\) is the width of the longest anomaly that must stay out of \(b\), and \(L_{\mathrm{smooth}}\) is the odd moving-average window whose \(-3\,\mathrm{dB}\) wavelength matches the cutoff \(L_c\) one would have given IRLS. The length \(2W+1\) is a minimum. Lengthen \(L\) further only while the background remains nearly linear on that scale. Truncated windows at the ends of a sloping record are biased, so inspect or pad the ends. \Cref{sec:cheap} shows the records on which a single \(L\) cannot meet both the width rule and the curvature constraint.
+If a running median is used as the background estimator, take \(L=\max(2W+1,L_{\mathrm{smooth}})\), where \(W\) is the width of the longest anomaly that must stay out of \(b\), and \(L_{\mathrm{smooth}}\) is the odd moving-average window whose \(-3\,\mathrm{dB}\) wavelength matches the cutoff \(L_c\) one would have given IRLS. For a smooth bump, take \(W\) to be the number of samples on which the bump is at least half its peak height, as in \cref{eq:gaussfwhm}. The length \(2W+1\) is a minimum. If two bumps overlap, the half-height width of the fused pair is the width that belongs in the rule. Lengthen \(L\) further only while the background remains nearly linear on that scale. Truncated windows at the ends of a sloping record are biased, so inspect or pad the ends. \Cref{sec:cheap} shows the records on which a single \(L\) cannot meet both the width rule and the curvature constraint.
 
 For detection, form \(r=x-b\). A pointwise spike is flagged when \(|r_n|/\hat\sigma\) exceeds \(3\) or \(4\). A bump or an oscillation is scored by the multi-scale window energy \(E(n,L)\) of \eqref{eq:energy}, with a working cut
 \begin{equation}\label{eq:checknlp}
