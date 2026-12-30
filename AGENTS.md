@@ -1,6 +1,10 @@
 # Agent instructions for mynotes
 
-This file is the durable style and workflow brief for every coding agent that writes or edits these notes. The notes have grown long; later chapters drifted from the original voice. Follow this file.
+This file is the durable style and workflow brief for every coding agent that writes or edits these notes. Follow this file.
+
+## Scope your reading
+
+Take style from this file only. Read just the section being edited and the parts the task depends on. Find labels, macros, and conventions with `grep` instead of reading whole chapters. A variant chapter may still look up the specific earlier sections and equations it builds on.
 
 ## Tone
 
@@ -10,13 +14,17 @@ The owner asked: write this in LaTeX, in the form of notes that a lecturer might
 
 The reader is mathematically fluent. Length comes from spelling out steps and explaining intuition, not from explaining basics or padding. Write like a lecturer talking a student through the board: plain, direct prose in full paragraphs, with "we" used naturally.
 
-Voice references, in this order when they disagree on formatting: `polyphase-filter-banks/sec0_intro.tex`, `polyphase-filter-banks/sec1_dft1d.tex`, and the earlier sections of `anomaly-detection/ch1_huber_irls.tex`. The Huber chapter is an acceptable voice reference. Bold lead-ins on its pros-and-cons list are wanted.
+Example of the voice to write in:
+
+```latex
+We have a complex input \(x[n]\) and want \(M\) channels, equally spaced in frequency. Channel \(k\) is centred at \(\omega_k=2\pi k/M\) and has width \(2\pi/M\), so together the channels tile \([0,2\pi)\) exactly once.
+```
 
 The main failure mode is unnatural, AI-sounding language and tone. Formatting is secondary. A page can have subsections and still be tiring to read if every sentence is a flat restatement of a property.
 
 ## Lists and lead-ins
 
-Pros and cons, algorithm steps, and a genuine list of cases may be bullets. Start each such item with a bold lead-in, then continue in natural explanatory sentences, as in `anomaly-detection/ch1_huber_irls.tex`:
+Pros and cons, algorithm steps, and a genuine list of cases may be bullets. Start each such item with a bold lead-in, then continue in natural explanatory sentences:
 
 ```latex
 \item \textbf{Smooth everywhere.} The loss is \(C^\infty\) on the whole line, and ...
@@ -33,8 +41,6 @@ Long sections must be split into `\subsection` headings that name the object or 
 When walking through an experiment, say what we expect, then what we see, then what it means.
 
 ## Do not
-
-These habits showed up as the notes grew, especially in later parts of `anomaly-detection/ch1_huber_irls.tex` and in `anomaly-detection/ch2_charbonnier.tex`.
 
 - Do not write chains of short, flat declaratives that each restate a property ("Those facts are properties of \(B\) and of \(D_2\). They do not depend on how the diagonal of \(W\) was computed. The line that changes is the sample weight."). Join the thought, or explain why it is true.
 - Do not list "the same \(X\), the same \(Y\), and the same \(Z\)". Name the object once and say what we are doing with it.
@@ -57,10 +63,16 @@ These habits showed up as the notes grew, especially in later parts of `anomaly-
 ## Content rules (every folder)
 
 - Never write "left to the reader", "it is easy to see", or "the reader may verify". Write the derivation over multiple `align` lines. Annotate each step with `\cmt{...}`: what was done, and why.
-- Include worked examples with small numbers. Show every arithmetic step, as in `polyphase-filter-banks/sec1b_example.tex`.
+
+```latex
+  &= \tfrac12 x^T x - x^T b + \tfrac12 b^T(I+\lambda K)b.
+  \cmt{\(K:=D_2^T D_2\); collect the quadratic terms in \(b\)}
+```
+
+- Include worked examples with small numbers. Show every arithmetic step: write the substitution with the actual numbers, then the result.
 - Add figures and TikZ diagrams where they help. Include pseudocode for every pipeline or algorithm.
 - Every small thing deserves a section: granular `\section` / `\subsection` headings rather than walls of text.
-- Where a practical convention makes no mathematical difference (for example the \(\tfrac12\) factor on a quadratic), say so explicitly and explain why it is chosen anyway. See the remark on the \(\tfrac12\) convention in `anomaly-detection/ch1_huber_irls.tex`.
+- Where a practical convention makes no mathematical difference (for example the \(\tfrac12\) factor on a quadratic), say so explicitly and explain why it is chosen anyway. Multiplying an entire objective by \(\tfrac12\) leaves \(\argmin J\) unchanged; we keep the factor so that differentiation drops the factor of \(2\) and the quadratic derivative is the residual itself.
 - Every number quoted in the text comes from that folder's `scripts/` and `generated/`. Use `\val{...}` macros. Tables and figures are generated and checked by the scripts. After changing a number, rerun the scripts. Do not type a result by hand.
 
 ## Per-folder rules
@@ -80,10 +92,6 @@ End every chapter with a parameter-setting checklist: for each parameter, the in
 Generic matrix methods. Preliminary knowledge goes first in a "Preliminary reading" chapter, kept generic: no method-specific content until that method's chapter.
 
 Worked examples show all steps. When a modern solver (LAPACK / SciPy) computes the method differently from the textbook loop, explain what the library actually does (`dpotrf` blocked Cholesky, `solveh_banded` dispatching to `dpbsv` or `dptsv`, and so on).
-
-### `polyphase-filter-banks/`
-
-The original reference for tone. When in doubt, match this folder, or the earlier sections of `anomaly-detection/ch1_huber_irls.tex`.
 
 ## Repo workflow
 
