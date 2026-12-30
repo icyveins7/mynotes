@@ -331,48 +331,81 @@ rows += ['\\bottomrule', '\\end{tabular}\n']
 save('ex3_scan.tex', '\n'.join(rows))
 
 # ---------------------------------------------------------------------------
-# Figure: cubic B-spline basis and coarse fit
+# Figure: cubic B-spline bumps, partition of unity
 # ---------------------------------------------------------------------------
 h_fig = 20.0
 Bfig, knots_fig = bspline_design(N, h_fig)
 tt = np.linspace(0, 220, 900)
-# evaluate a handful of interior basis functions on a fine grid
 from ad import cox_de_boor_levels as _levels
 Kfig = Bfig.shape[1]
 js = list(range(4, min(Kfig - 3, 12)))
 level_rows = np.vstack([_levels(t, knots_fig, degree=3)[-1] for t in tt])
 
-fig, ax = plt.subplots(2, 1, figsize=(6.4, 5.0), sharex=False)
+fig, ax = plt.subplots(figsize=(6.4, 2.7))
 for j in js:
-    ax[0].plot(tt, level_rows[:, j], lw=1.0)
-# mark knots that fall inside the record
+    ax.plot(tt, level_rows[:, j], lw=1.0)
+ax.plot(tt, level_rows.sum(axis=1), 'k--', lw=0.9, label=r'$\sum_j B_j(t)$')
 knots_in = knots_fig[(knots_fig >= 0) & (knots_fig <= N - 1)]
 for kv in knots_in:
-    ax[0].axvline(kv, color='0.85', lw=0.5, zorder=0)
-ax[0].set_xlim(0, 220)
-ax[0].set_ylim(-0.05, 1.15)
-ax[0].set_ylabel(r'$B_j(t)$')
-ax[0].set_xlabel('$t$ (samples)')
-ax[0].set_title(r'cubic B-splines on a coarse grid, $h=20$', fontsize=9)
-# annotate one spacing
+    ax.axvline(kv, color='0.85', lw=0.5, zorder=0)
+ax.set_xlim(0, 220)
+ax.set_ylim(-0.05, 1.2)
+ax.set_ylabel(r'$B_j(t)$')
+ax.set_xlabel('$t$ (samples)')
+ax.set_title(r'cubic B-splines on a coarse grid, $h=20$', fontsize=9)
 if len(knots_in) >= 2:
     k0, k1 = knots_in[1], knots_in[2]
-    ax[0].annotate('', xy=(k1, 1.05), xytext=(k0, 1.05),
-                   arrowprops=dict(arrowstyle='<->', color='0.2', lw=0.8))
-    ax[0].text(0.5 * (k0 + k1), 1.08, r'$h$', ha='center', va='bottom', fontsize=8)
+    ax.annotate('', xy=(k1, 1.08), xytext=(k0, 1.08),
+                arrowprops=dict(arrowstyle='<->', color='0.2', lw=0.8))
+    ax.text(0.5 * (k0 + k1), 1.11, r'$h$', ha='center', va='bottom', fontsize=8)
+ax.legend(fontsize=7, loc='upper right')
+fig.tight_layout()
+fig.savefig(f'{FIG}/fig_pspline_bumps.pdf')
+plt.close(fig)
 
+# ---------------------------------------------------------------------------
+# Figure: subsample-and-interpolate versus a cubic B-spline curve
+# A synthetic bend makes the linear-interpolant corners visible at h=20.
+# ---------------------------------------------------------------------------
 n = p['n']
-ax[1].plot(n, x, color='0.7', lw=0.55, label='raw $x$')
-ax[1].plot(n, bg, 'k', lw=1.0, label='true background')
-ax[1].plot(n, b_t, 'C2', lw=1.15, label=r'Huber$\to$Tukey P-spline')
-ax[1].set_xlim(0, N - 1)
-ax[1].set_ylim(0.2, 5.0)
-ax[1].set_xlabel('$n$')
-ax[1].set_ylabel('amplitude')
-ax[1].set_title(r'coarse fit $b=B\theta$ ignores the anomalies', fontsize=9)
-ax[1].legend(fontsize=7, loc='upper left', ncol=3)
+h_sub = 20.0
+n_syn = 161
+t_syn = np.arange(n_syn, dtype=float)
+bg_syn = 2.0 + 0.9 * np.sin(2.0 * np.pi * t_syn / 80.0)
+knot_idx = np.arange(0, n_syn, int(h_sub))
+lin = np.interp(t_syn, knot_idx, bg_syn[knot_idx])
+Bsub, _ = bspline_design(n_syn, h_sub)
+theta_sub, *_ = np.linalg.lstsq(Bsub, bg_syn, rcond=None)
+cub = Bsub @ theta_sub
+fig, ax = plt.subplots(figsize=(6.4, 2.8))
+ax.plot(t_syn, bg_syn, color='0.75', lw=0.8, label='smooth curve')
+ax.plot(t_syn, lin, 'C1--', lw=1.15, label='linear interpolant of every $h$-th sample')
+ax.plot(t_syn, cub, 'C0', lw=1.2, label='cubic B-spline fit')
+ax.plot(knot_idx, bg_syn[knot_idx], 'ko', ms=3.5, label='samples kept every $h=20$')
+ax.set_xlim(0, n_syn - 1)
+ax.set_xlabel('$n$')
+ax.set_ylabel('amplitude')
+ax.set_title(r'linear interpolation versus a cubic B-spline, $h=20$', fontsize=9)
+ax.legend(fontsize=6.5, loc='upper right')
+fig.tight_layout()
+fig.savefig(f'{FIG}/fig_pspline_subsample.pdf')
+plt.close(fig)
+
+# ---------------------------------------------------------------------------
+# Figure: coarse P-spline fit on the realistic record
+# ---------------------------------------------------------------------------
+fig, ax = plt.subplots(figsize=(6.4, 2.8))
+ax.plot(n, x, color='0.7', lw=0.55, label='raw $x$')
+ax.plot(n, bg, 'k', lw=1.0, label='true background')
+ax.plot(n, b_t, 'C2', lw=1.15, label=r'Huber$\to$Tukey P-spline')
+ax.set_xlim(0, N - 1)
+ax.set_ylim(0.2, 5.0)
+ax.set_xlabel('$n$')
+ax.set_ylabel('amplitude')
+ax.set_title(r'coarse fit $b=B\theta$ on the realistic record', fontsize=9)
+ax.legend(fontsize=7, loc='upper left', ncol=3)
 for loc in (SPIKE_AT, BUMP_AT, OSC_AT):
-    ax[1].axvline(loc, color='0.85', lw=0.6, zorder=0)
+    ax.axvline(loc, color='0.85', lw=0.6, zorder=0)
 fig.tight_layout()
 fig.savefig(f'{FIG}/fig_pspline_basis.pdf')
 plt.close(fig)
@@ -391,7 +424,7 @@ if Lc_fail is not None:
     ax[0].text(Lc_fail * 1.03, 2e3, rf'raw fail $L_c={Lc_fail}$',
                color='C3', fontsize=7, rotation=90, va='bottom')
 ax[0].set_ylabel(r'condition number $\kappa$')
-ax[0].set_title(r'the $\mathtt{float32}$ power-of-4 conditioning cliff', fontsize=9)
+ax[0].set_title(r'condition number versus cutoff wavelength $L_c$', fontsize=9)
 ax[0].legend(fontsize=6.5, loc='upper left')
 ax[0].set_ylim(1e1, 1e10)
 
