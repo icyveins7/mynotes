@@ -14,11 +14,13 @@ The owner asked: write this in LaTeX, in the form of notes that a lecturer might
 
 The reader is mathematically fluent. Length comes from spelling out steps and explaining intuition, not from explaining basics or padding. Write like a lecturer talking a student through the board: plain, direct prose in full paragraphs, with "we" used naturally.
 
-The main failure mode is unnatural, AI-sounding language and tone. Formatting is secondary. A page can have subsections and still be tiring to read if every sentence is a flat restatement of a property.
+Example of the voice to write in:
 
 ```latex
 We have a complex input \(x[n]\) and want \(M\) channels, equally spaced in frequency. Channel \(k\) is centred at \(\omega_k=2\pi k/M\) and has width \(2\pi/M\), so together the channels tile \([0,2\pi)\) exactly once.
 ```
+
+The main failure mode is unnatural, AI-sounding language and tone. Formatting is secondary. A page can have subsections and still be tiring to read if every sentence is a flat restatement of a property.
 
 ## Lists and lead-ins
 
