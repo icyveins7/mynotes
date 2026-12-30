@@ -792,124 +792,124 @@ A longer cutoff \(L_c\) reduces \(h_{\mathrm{bow}}\) and is the first remedy, pr
   \item \textbf{Smooth-plus-TV decomposition.} Split the record into a smooth background and a piecewise-constant, or otherwise blocky, component. A total-variation penalty can hold a flat-top plateau in the blocky component, while the Whittaker penalty keeps the background smooth.
 \end{itemize}
 
-\section{P-splines, and why coarse fitting rescues \texttt{float32} solvers}\label{sec:pspline}
+\section{P-splines}\label{sec:pspline}
 
-The Whittaker smoother of the previous sections is solved in IEEE-754 double precision by the accompanying scripts. Embedded detectors, GPU kernels, and many production pipelines work in single precision. This section explains why the raw sample-by-sample system \(I+\lambda D_2^T D_2\) becomes unsafe in \texttt{float32} as soon as \(L_c\) reaches a few hundred samples, and why an Eilers--Marx P-spline --- a coarse B-spline grid with a Whittaker penalty on the knot coefficients --- restores a well-conditioned banded solve.
+The Whittaker smoother of the previous sections stores one background value at every sample, and solves an \(N\times N\) system for that vector. A P-spline stores a much shorter vector of knot coefficients, and reconstructs a continuous background at every sample from a row of overlapping B-spline bumps. The coefficients are fitted by the same idea as before: stay close to the observations, and penalise second differences. The system is \(K\times K\) with \(K\ll N\), and on a uniform record it is better conditioned, which is what lets the same solver run in \texttt{float32}.
 
 The P stands for penalised: a P-spline is a B-spline basis fitted with a difference penalty on its coefficients, a name Eilers and Marx coined in their 1996 paper \enquote{Flexible smoothing with B-splines and penalties}. B-spline is usually read as \enquote{basis spline}, since every spline of a given degree on the knot grid is a combination of these basis functions.
 
+\subsection{Regression splines, and hunting for knot locations}
+
+A regression spline starts from a B-spline basis and fits the coefficients by ordinary least squares, with little or no roughness penalty. The knots themselves do the smoothing: with only a few of them, the curve cannot follow every wiggle of the data. The modeller chooses a small number \(K\) of basis functions, and then has to decide where the knots sit.
+
+That placement is the search. A knot near a bend lets the curve turn there. A knot in a quiet stretch spends a coefficient on a region that a straight line would already have fitted. Two fits with the same \(K\) and different knot locations can look quite different, and a background residual inherits that difference. Adding a knot, dropping a knot, or sliding a knot by a few samples is a discrete choice. Comparing those choices on a contaminated record is a hard search, because ordinary least squares will happily spend a knot on a spike. The classical literature therefore spends a good deal of effort on knot selection, on stepwise addition and deletion, and on free-knot splines whose locations are themselves parameters.
+
+The difficulty is the combination of few knots and chosen locations. Smoothness is imposed by keeping the basis small, and the fit then depends on a placement that the data do not determine uniquely.
+
+\subsection{Smoothing splines, with a knot at every sample}
+
+A smoothing spline takes the opposite decision. Place a knot at every sample, so there is no placement left to choose, and restore smoothness by a penalty on the continuous curvature,
+\begin{equation}
+  \int \bigl(f''(t)\bigr)^2\,dt.
+\end{equation}
+The unknown is then a function with as many degrees of freedom as there are samples. After the B-spline expansion, the normal equations are an \(N\times N\) system, and the penalty matrix is assembled from integrals of products of B-spline second derivatives. The construction never asks where to put the knots. The price is the size of the system, and the integral bookkeeping.
+
+On a long record that \(N\times N\) system is the same order of work as the sample-by-sample Whittaker solve of \cref{sec:loss}, with a denser penalty matrix. Smoothing splines settle the knot-hunting problem by putting a knot at every sample. The discretisation stays as large as the record.
+
+\subsection{The P-spline idea of Eilers and Marx}
+
+Eilers and Marx kept a generous number of equally spaced knots, so the grid can follow any bend the smoother is willing to treat as background, and they restored smoothness by a difference penalty on the coefficients. The knots sit at \(0,h,2h,\dots\), so there is no search over locations. The penalty \(\|D_2\theta\|_2^2\) plays the role that \(\int(f'')^2\,dt\) plays for a smoothing spline, with \(D_2\) acting on the \(K\) coefficients. The system is \(K\times K\).
+
+In these notes we take \(h>1\), so \(K\) is much smaller than \(N\). On the realistic record of length \(N=\val{PsN}\), a spacing \(h=\val{PsHTwenty}\) gives \(K=\val{PsKTwenty}\) coefficients. The same construction accepts unevenly spaced samples, because the bumps can be evaluated at any \(t\). The uniformly sampled one-dimensional setting of this chapter is the case we derive below.
+
 \begin{remark}[why P-splines were invented]
-Eilers and Marx introduced P-splines in 1996 to settle a modelling dilemma, not a floating-point one. Regression with B-splines and \(K\ll N\) coefficients was fast, and it forced a choice of how many knots to place and where to put them. Smoothing splines avoided that choice by placing a knot at every data point and penalising the continuous integral \(\int\bigl(f''(t)\bigr)^2\,dt\), at the price of an \(N\times N\) system and integral penalty matrices. P-splines keep a moderately dense, evenly spaced grid of \(K\ll N\) B-splines, with no search over knot locations, and replace the integral by the discrete difference penalty \(\lambda\|D_2\theta\|_2^2\) on the knot coefficients. The same construction accepts arbitrarily or unevenly spaced samples and solves a small \(K\times K\) system. In the uniformly sampled one-dimensional setting of these notes, that coarse knot grid also has a numerical payoff: the condition number drops by a factor of \(h^4\), and the \texttt{float32} solve stays well conditioned. The rest of this section is about that payoff.
+Eilers and Marx introduced P-splines in 1996 to settle the modelling dilemma of the previous two subsections. Regression with B-splines and \(K\ll N\) coefficients was fast, and it forced a choice of how many knots to place and where to put them. Smoothing splines avoided that choice by placing a knot at every data point and penalising \(\int\bigl(f''(t)\bigr)^2\,dt\), at the price of an \(N\times N\) system and integral penalty matrices. P-splines keep a moderately dense, evenly spaced grid, and replace the integral by the discrete difference penalty \(\lambda\|D_2\theta\|_2^2\) on the knot coefficients. In the uniformly sampled setting of these notes, that coarse knot grid also has a numerical payoff, treated later in this section: the condition number drops by a factor of \(h^4\), and the \texttt{float32} solve stays well conditioned.
 \end{remark}
 
-\subsection{\texorpdfstring{Why raw Whittaker fails in \texttt{float32}: the power-of-4 trap}{Why raw Whittaker fails in float32: the power-of-4 trap}}
+\subsection{\texorpdfstring{A coarse grid, and a curve at every sample}{A coarse grid, and a curve at every sample}}
 
-The cutoff rule \eqref{eq:Lc} says
-\begin{equation}
-  \lambda \;\approx\; \Bigl(\frac{L_c}{2\pi}\Bigr)^4.
-\end{equation}
-The fourth power is harmless in exact arithmetic. It is the origin of the conditioning problem, because the system matrix is \(A=I+\lambda D_2^T D_2\) and \(\lambda\) itself grows like \(L_c^4\).
+A first reading of that construction is that a P-spline just keeps every \(h\)-th sample and solves the old Whittaker problem on the coarse series. That reading is close in one respect: the unknown really is a short vector, one number per knot. The basis does more than that.
 
-\subsection{\texorpdfstring{Eigenvalues of \(D_2^T D_2\)}{Eigenvalues of D2 transpose D2}}
+If we keep the samples \(x_0,x_h,x_{2h},\dots\) and throw the rest away, the data term never sees the discarded observations. An anomaly that sits between two kept samples can disappear from the fit without ever being tested. The residual \(r=x-b\) is needed at every sample, because the detector of \cref{sec:detect} scores every sample. A coarse solve therefore has to be followed by some interpolation back to the original grid, and that interpolation is a second modelling choice: nearest neighbour, linear, or something smoother.
 
-Write \(K=D_2^T D_2\). The matrix \(K\) is symmetric and positive semi-definite. Its smallest eigenvalue is exactly \(0\), for two independent reasons already used in \cref{sec:loss}: a constant vector and a linear ramp both have vanishing second differences, so
-\begin{equation}
-  D_2 \mathbf 1 = 0, \qquad D_2 (n\mapsto n) = 0.
-\end{equation}
-Hence \(K\mathbf 1=0\) and \(K\) annihilates every straight line. On a record of length \(N=\val{PsN}\) the two smallest computed eigenvalues are at the rounding level \(\val{PsEminK}\).
+Linear interpolation of the coarse values produces a continuous curve, and it has a corner at every kept sample. The background of this chapter is supposed to be smooth on the scale \(L_c\). A cubic B-spline curve is defined at every \(t\), including the samples that a subsample would have dropped, and it has two continuous derivatives. Each knot coefficient \(\theta_j\) multiplies one local bump. Changing \(\theta_j\) moves the curve only under that bump. The data term still uses every sample. The penalty acts on the coefficients, which is the P-spline idea of the previous subsection.
 
-The largest eigenvalue is read off from the alternating Nyquist vector
-\begin{equation}
-  v \;=\; \bigl(+1,\,-1,\,+1,\,-1,\,\dots\bigr).
-\end{equation}
-The second-difference stencil \([1,-2,1]\) applied to \(v\) produces
-\begin{equation}
-  (D_2 v)_n \;=\; (\pm 1) - 2(\mp 1) + (\pm 1) \;=\; \pm 4,
-\end{equation}
-so every interior entry of \(D_2 v\) has absolute value \(\val{PsDtwoNyquist}\). Therefore
-\begin{equation}
-  \frac{\|D_2 v\|_2^2}{\|v\|_2^2}
-  \;=\;
-  \frac{v^T K v}{v^T v}
-  \;\approx\; 16.
-\end{equation}
-The Rayleigh quotient is not exactly \(16\) on a finite record, because the first and last rows of \(D_2\) are missing the samples that would hang off the ends. On \(N=\val{PsN}\) the computed quotient is \(\val{PsNyquistRayleigh}\), and the largest eigenvalue of \(K\) is \(\val{PsEmaxK}\). As \(N\to\infty\) both numbers approach \(16\). No other oscillation is rougher than Nyquist, so \(\lambda_{\max}(K)\le 16\), with equality in the long-record limit.
+\Cref{fig:psplinesubsample} puts the two pictures on a smooth bend, sampled every \(h=\val{PsHTwenty}\). The markers are the kept samples. The dashed curve is the linear interpolant of those markers: continuous, and kinked at the knots. The solid curve is a cubic combination of overlapping bumps, drawn in the next subsection. The P-spline fit of this section is a curve of that kind, with the coefficients chosen by a penalised least-squares problem on all \(N\) samples of the record.
 
-\subsection{\texorpdfstring{Condition number of \(A=I+\lambda D_2^T D_2\)}{Condition number of A = I + lambda D2 transpose D2}}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_pspline_subsample.pdf}
+\caption{Two ways to turn a coarse grid into a background, on a smooth bend with knot spacing \(h=\val{PsHTwenty}\). Markers: the samples kept every \(h\) steps. Dashed: linear interpolation of those markers, which is continuous and has a corner at every knot. Solid: a cubic B-spline fit, defined at every sample, with two continuous derivatives. The P-spline fit of this section uses every sample of \(x\) to choose the bump weights.}
+\label{fig:psplinesubsample}
+\end{figure}
 
-The eigenvalues of \(A=I+\lambda K\) are \(1+\lambda\mu_j\), where \(\mu_j\) are the eigenvalues of \(K\). The smallest is \(1+\lambda\cdot 0=1\). The largest approaches \(1+16\lambda\). Therefore
-\begin{equation}\label{eq:kapparaw}
-  \kappa(A)
-  \;=\;
-  \frac{\lambda_{\max}(A)}{\lambda_{\min}(A)}
-  \;\approx\;
-  1+16\lambda
-  \;\approx\;
-  16\Bigl(\frac{L_c}{2\pi}\Bigr)^4,
-\end{equation}
-where the last step uses \(\lambda\approx(L_c/2\pi)^4\) and drops the additive \(1\), which is negligible once \(\lambda\) is large. The computed condition numbers on the length-\(\val{PsN}\) record are \(\val{PsKappaNinety}\) at \(L_c=\val{PsLcNinety}\), \(\val{PsKappaOneEighty}\) at \(L_c=\val{PsLcOneEighty}\), and \(\val{PsKappaFiveHundred}\) at \(L_c=\val{PsLcFiveHundred}\).
-
-\subsection{\texttt{float32} precision, and the numbers that hit the ceiling}
-
-IEEE-754 \texttt{float32} stores a sign, an 8-bit exponent, and a 23-bit fraction. With the implicit leading bit the significand has 24 bits, so the machine epsilon is
-\begin{equation}
-  \epsilon_{\mathrm{mach}}
-  \;=\;
-  2^{-23}
-  \;=\;
-  \val{PsEpsMach}
-\end{equation}
-(about seven decimal digits). A condition number near \(1/\epsilon_{\mathrm{mach}}=\val{PsInvEps}\) means that a relative perturbation of size \(\epsilon_{\mathrm{mach}}\) in the matrix can produce an \(O(1)\) relative change in the solution. Past that ceiling, a \texttt{float32} solve has no digits left to spare.
-
-Plug in the cutoff rule.
-\begin{itemize}
-  \item At \(L_c=\val{PsLcOneEighty}\), \(\lambda=\val{PsLamOneEighty}\) and \(16\lambda=\val{PsSixteenLamOneEighty}\). Already \(\kappa(A)=\val{PsKappaOneEighty}\) sits above the \texttt{float32} ceiling \(\val{PsInvEps}\).
-  \item At \(L_c=\val{PsLcFiveHundred}\), \(\lambda=\val{PsLamFiveHundred}\) and \(\kappa(A)=\val{PsKappaFiveHundred}\).
-\end{itemize}
-
-\subsection{\texorpdfstring{What the matrix \(W+\lambda D_2^T D_2\) looks like in \texttt{float32}}{What the matrix W + lambda D2 transpose D2 looks like in float32}}
-
-The interior diagonal of \(K\) is \(6\), so the penalty contributes \(6\lambda\) to each interior diagonal entry of \(W+\lambda K\). A data weight \(w_n\approx 1\) is then added to that diagonal.
-
-At \(L_c=\val{PsLcFiveHundred}\) one has \(6\lambda=\val{PsSixLamFiveHundred}\). In \texttt{float32},
-\begin{equation}
-  \mathtt{float32}(\val{PsFthirtyTwoSixFiveHundred}+1)
-  \;=\;
-  \mathtt{float32}(\val{PsFthirtyTwoSixFiveHundred}).
-\end{equation}
-The unit of least precision at that magnitude is \(16\), so adding \(w_n=1\) does not change the stored diagonal at all. The data term has been rounded to zero. The same swallow first occurs at \(L_c=\val{PsLcSwallow}\), where \(6\lambda\) reaches \(2^{24}=\val{PsTwoTwentyFour}\) and the \texttt{float32} ulp becomes \(2\).
-
-Once the data weights have disappeared from the diagonal, two failures follow. The assembled matrix is the penalty alone, which is singular on the two-dimensional kernel of \(D_2\). And even before exact singularity, the Cholesky pivots are computed from differences of huge, already-rounded diagonal entries: they lose every significant digit, and a rounded pivot can drop to zero or below. The banded factorisation then stops with a non-positive pivot, which is the solver failure reported by the experiment of \cref{sec:pspexp}.
-
-\begin{caution}[\texttt{float32} and large \(L_c\)]
-The ordinary Whittaker system is safe in \texttt{float64} at every \(L_c\) used in these notes. In \texttt{float32} the same system loses the data term once \(6\lambda\) exceeds \(2^{24}\). Raising \(L_c\) without changing the discretisation is not a free parameter choice.
-\end{caution}
-
-\subsection{B-splines from scratch}
+\subsection{Cubic B-spline bumps on a uniform knot grid}
 
 A B-spline basis is a row of smooth, overlapping, bell-shaped bumps
 \[
   B_1(t),\; B_2(t),\; \dots,\; B_K(t)
 \]
-placed on a uniform grid of knots spaced every \(h\) samples. The background is no longer stored as \(N\) sample values. It is stored as \(K\) knot coefficients, with \(K\ll N\) when \(h>1\).
+placed on a uniform grid of knots spaced every \(h\) samples. Each bump is a piecewise cubic, it is zero outside four consecutive knot intervals, and neighbouring bumps overlap. The background is no longer stored as \(N\) sample values. It is stored as \(K\) knot coefficients, and the curve at a continuous time \(t\) is the weighted sum of the bumps that cover \(t\).
+
+\Cref{fig:psplinebumps} shows a handful of those cubics on a grid of spacing \(h=\val{PsHTwenty}\). The vertical guides are the knots. Each bump rises, peaks, and falls over about \(4h\) samples, and the next bump is the same shape shifted by \(h\). At any \(t\), at most four bumps are nonzero, and those four values add to \(1\).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_pspline_bumps.pdf}
+\caption{Overlapping cubic B-spline bumps on a uniform grid of knot spacing \(h=\val{PsHTwenty}\). Each bump is the same shape, shifted by one knot. At most four bumps are nonzero at any \(t\), and the bumps sum to \(1\).}
+\label{fig:psplinebumps}
+\end{figure}
+
+A degree-\(p\) B-spline is a piecewise polynomial of degree \(p\), with \(p-1\) continuous derivatives at the knots. For the cubic case \(p=\val{PsDegree}\) used here, the curve and its first two derivatives are continuous. The dashed linear interpolant of \cref{fig:psplinesubsample} has a corner at every knot.
 
 \subsection{Local support, non-negativity, and partition of unity}
 
-A B-spline of degree \(p\) is a piecewise polynomial of degree \(p\), with \(p-1\) continuous derivatives at the knots. Three properties do all the work below.
+Three properties of the bumps do all the work below.
 
 \begin{itemize}
-  \item \textbf{Local support.} A degree-\(p\) B-spline is nonzero on only \(p+1\) knot intervals. At any sample \(t=n\), at most \(p+1\) basis functions are nonzero. For the cubic case \(p=\val{PsDegree}\) used here, at most four neighbouring bumps contribute to any one sample.
-  \item \textbf{Non-negativity.} Every \(B_j(t)\) is \(\ge 0\).
+  \item \textbf{Local support.} A degree-\(p\) B-spline is nonzero on only \(p+1\) knot intervals. At any sample \(t=n\), at most \(p+1\) basis functions are nonzero. For cubics, at most four neighbouring bumps contribute to any one sample. Changing one coefficient therefore moves the background only on a stretch of about \(4h\) samples.
+  \item \textbf{Non-negativity.} Every \(B_j(t)\) is \(\ge 0\). The curve \(b(t)=\sum_j\theta_j B_j(t)\) is a convex combination of the neighbouring coefficients wherever the bumps sum to \(1\), so the background cannot overshoot the range of those coefficients.
   \item \textbf{Partition of unity.} On the covered domain,
     \begin{equation}\label{eq:partition}
       \sum_{j=1}^K B_j(t) \;=\; 1.
     \end{equation}
-    A constant background is represented by equal coefficients, and the bumps blend without gaps or overshoot of the constant.
+    A constant background is represented by equal coefficients, and the bumps blend without gaps. The dashed line in \cref{fig:psplinebumps} is that sum.
 \end{itemize}
 
-\subsection{The Cox--de Boor recursion}
+\subsection{\texorpdfstring{The design matrix \(B\)}{The design matrix B}}
 
-The basis is defined recursively. Degree \(0\) is the indicator of one knot interval:
+Evaluate every basis function at every sample and collect the values into the design matrix \(B\in\R^{N\times K}\), with \(B_{nj}=B_j(n)\). For a tiny record of \(N=\val{PsSmallN}\) samples, knot spacing \(h=\val{PsSmallH}\) and cubic degree, the knots are
+\[
+  \input{generated/ex3_knots.tex}
+\]
+and the design matrix is the \(\val{PsSmallN}\times\val{PsSmallK}\) array
+\begin{equation}
+  B
+  =
+  \input{generated/ex3_Bsmall.tex}
+\end{equation}
+Each row has at most \(\val{PsSmallNnzMax}\) nonzero entries, and every row sums to \(1\) (computed range \(\val{PsSmallRowSumMin}\) to \(\val{PsSmallRowSumMax}\)). The band of nonzeros marches to the right as the sample index increases: that is local support, written as a matrix. Sample \(n=\val{PsCoxT}\) is the second row, and its four nonzero entries are the four cubic values at that sample.
+
+\subsection{\texorpdfstring{The background as \(b=B\theta\)}{The background as b = B theta}}
+
+With the design matrix in hand, the background curve is
+\begin{equation}\label{eq:bBtheta}
+  b \;=\; B\theta, \qquad \theta\in\R^K.
+\end{equation}
+The unknown is the short vector \(\theta\) of knot coefficients. The long vector \(b\) of sample values is reconstructed from \(\theta\). Changing one coefficient \(\theta_j\) moves only the samples under the bump \(B_j\). On the realistic record with \(h=\val{PsHTwenty}\), one has \(K=\val{PsKTwenty}\) coefficients for \(N=\val{PsN}\) samples.
+
+\Cref{fig:psplinebasis} shows that reconstruction on the realistic record, after the robust P-spline fit derived below. The spike, the bump and the oscillation stay out of the background, and the residual is still defined at every sample.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_pspline_basis.pdf}
+\caption{The coarse background \(b=B\theta\) fitted to the realistic record by Huber-then-Tukey P-spline IRLS, with knot spacing \(h=\val{PsHTwenty}\). The curve is defined at every sample. The spike, the bump and the oscillation stay out of the background.}
+\label{fig:psplinebasis}
+\end{figure}
+
+\subsection{How the bumps are computed: the Cox--de Boor recursion}
+
+The scripts evaluate \(B_j(t)\) by the Cox--de Boor recursion. Degree \(0\) is the indicator of one knot interval:
 \begin{equation}
   B_{j,0}(t)
   \;=\;
@@ -926,7 +926,7 @@ Degree \(p\) is the convex combination
   \;+\;
   \frac{t_{j+p+1}-t}{t_{j+p+1}-t_{j+1}}\, B_{j+1,p-1}(t),
 \end{equation}
-with the convention that a term is omitted when its denominator vanishes. Each step raises the degree by one and widens the support by one knot interval.
+with the convention that a term is omitted when its denominator vanishes. Each step raises the degree by one and widens the support by one knot interval. After three steps the indicator of one interval has become a cubic bump covering four intervals.
 
 \begin{example}[Cox--de Boor at one sample]
 Take knots spaced by \(h=\val{PsSmallH}\), and evaluate at \(t=\val{PsCoxT}\). That sample lies in the knot interval \([4,8)\), so the only nonzero degree-0 value is \(B_{4,0}(\val{PsCoxT})=\val{PsCoxDzero}\). One application of \eqref{eq:cox} produces the two nonzero linear values \(\val{PsCoxDoneA}\) and \(\val{PsCoxDoneB}\). A second application produces the three quadratic values \(\val{PsCoxDtwoA}\), \(\val{PsCoxDtwoB}\) and \(\val{PsCoxDtwoC}\). A third application produces the four cubic values
@@ -936,43 +936,12 @@ Take knots spaced by \(h=\val{PsSmallH}\), and evaluate at \(t=\val{PsCoxT}\). T
   \val{PsCoxB3},\;
   \val{PsCoxB4},
 \]
-and every other cubic basis function is zero at this sample. The four numbers sum to \(1\), which is \eqref{eq:partition} at this \(t\).
+and every other cubic basis function is zero at this sample. The four numbers sum to \(1\), which is \eqref{eq:partition} at this \(t\). Those four numbers are the nonzero entries of the second row of the design matrix written above.
 \end{example}
 
-\subsection{\texorpdfstring{Seeing the design matrix \(B\)}{Seeing the design matrix B}}
+\subsection{The penalised P-spline objective}
 
-Evaluate every basis function at every sample and collect the values into the design matrix \(B\in\R^{N\times K}\), with \(B_{nj}=B_j(n)\). For a tiny record of \(N=\val{PsSmallN}\) samples, knot spacing \(h=\val{PsSmallH}\) and cubic degree, the knots are
-\[
-  \input{generated/ex3_knots.tex}
-\]
-and the design matrix is the \(\val{PsSmallN}\times\val{PsSmallK}\) array
-\begin{equation}
-  B
-  =
-  \input{generated/ex3_Bsmall.tex}
-\end{equation}
-Each row has at most \(\val{PsSmallNnzMax}\) nonzero entries, and every row sums to \(1\) (computed range \(\val{PsSmallRowSumMin}\) to \(\val{PsSmallRowSumMax}\)). The band of nonzeros marches to the right as the sample index increases: that is local support, written as a matrix.
-
-\subsection{\texorpdfstring{The background as \(b=B\theta\)}{The background as b = B theta}}
-
-With the design matrix in hand, the background curve is
-\begin{equation}\label{eq:bBtheta}
-  b \;=\; B\theta, \qquad \theta\in\R^K.
-\end{equation}
-The unknown is the short vector \(\theta\) of knot coefficients, not the long vector \(b\) of sample values. Changing one coefficient \(\theta_j\) moves only the samples under the bump \(B_j\). On the realistic record with \(h=\val{PsHTwenty}\), one has \(K=\val{PsKTwenty}\) instead of \(N=\val{PsN}\).
-
-\Cref{fig:psplinebasis} shows the overlapping cubic bumps on a grid of spacing \(h=\val{PsHTwenty}\), and the coarse fit \(b=B\theta\) on the realistic record. The anomalies are ignored by the robust P-spline fit derived below.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\linewidth]{figures/fig_pspline_basis.pdf}
-\caption{Top: overlapping cubic B-spline bumps on a uniform grid of knot spacing \(h=\val{PsHTwenty}\). At most four bumps are nonzero at any sample, and the bumps sum to \(1\). Bottom: the coarse background \(b=B\theta\) fitted to the realistic record by Huber-then-Tukey P-spline IRLS. The spike, the bump and the oscillation stay out of the background.}
-\label{fig:psplinebasis}
-\end{figure}
-
-\subsection{Eilers and Marx P-splines}
-
-Eilers and Marx (1996) keep a generous number of equally spaced B-splines and restore smoothness by a difference penalty on the coefficients, rather than by hunting for a small set of knot locations. With the chapter's \(\tfrac12\) convention the penalised objective is
+Eilers and Marx keep the equally spaced B-splines and restore smoothness by a difference penalty on the coefficients. With the chapter's \(\tfrac12\) convention the penalised objective is
 \begin{equation}\label{eq:psplineJ}
   J(\theta)
   \;=\;
@@ -980,7 +949,7 @@ Eilers and Marx (1996) keep a generous number of equally spaced B-splines and re
   \;+\;
   \tfrac{\lambda_{\mathrm{knot}}}{2}\,\|D_2\theta\|_2^2.
 \end{equation}
-The data term is the same weighted residual as before, now measured against \(B\theta\). The penalty is the same second-difference penalty as before, now applied to the \(K\) knot coefficients: \(D_2\in\R^{(K-2)\times K}\) acts on \(\theta\), not on the \(N\) samples. The scalar \(\lambda_{\mathrm{knot}}\) is the knot-space exchange rate. It is not numerically equal to the sample-space \(\lambda\); the conversion is derived in the next subsection.
+The data term measures the weighted residual against \(B\theta\). The penalty is the second-difference penalty of \eqref{eq:whittaker}, applied to the \(K\) knot coefficients: \(D_2\in\R^{(K-2)\times K}\) acts on \(\theta\). The scalar \(\lambda_{\mathrm{knot}}\) is the knot-space exchange rate. Its numerical value differs from the sample-space \(\lambda\); the conversion is derived after the normal equations.
 
 When every weight equals \(1\), \eqref{eq:psplineJ} is ordinary P-spline Whittaker smoothing. Huber and Tukey enter only through \(W\), exactly as in the sample-by-sample problem.
 
@@ -990,9 +959,11 @@ Expand the quadratic:
 \begin{align}
   J(\theta)
   &= \tfrac12\bigl(x^T W x - 2\theta^T B^T W x + \theta^T B^T W B\,\theta\bigr)
-     + \tfrac{\lambda_{\mathrm{knot}}}{2}\,\theta^T D_2^T D_2\,\theta\notag\\
+     + \tfrac{\lambda_{\mathrm{knot}}}{2}\,\theta^T D_2^T D_2\,\theta
+     \cmt{(expand \(\|x-B\theta\|_W^2\) and \(\|D_2\theta\|_2^2\))}\\
   &= \tfrac12 x^T W x - \theta^T B^T W x
      + \tfrac12 \theta^T\bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta.
+     \cmt{(collect the terms that depend on \(\theta\))}
 \end{align}
 Differentiate with respect to \(\theta\). The gradient of \(\theta^T B^T W x\) is \(B^T W x\), and the gradient of \(\tfrac12\theta^T A\theta\) for symmetric \(A\) is \(A\theta\), so
 \begin{equation}
@@ -1002,8 +973,10 @@ Differentiate with respect to \(\theta\). The gradient of \(\theta^T B^T W x\) i
 \end{equation}
 Set the gradient to zero:
 \begin{align}
-  -B^T W x + \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta &= 0,\notag\\
-  \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta &= B^T W x.\label{eq:psnormal}
+  -B^T W x + \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta &= 0,
+     \cmt{(stationarity)}\\
+  \bigl(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\bigr)\theta &= B^T W x.
+     \cmt{(move the data term to the right-hand side)}\label{eq:psnormal}
 \end{align}
 The Hessian \(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\) is positive definite as soon as the weighted B-splines span \(\R^K\) on the samples with positive weight, which they do for the grids used here. The critical point is the unique minimiser.
 
@@ -1015,7 +988,7 @@ The unique minimiser of \eqref{eq:psplineJ} is the solution of the \(K\times K\)
 followed by \(b=B\theta\).
 \end{keyresult}
 
-\subsection{\texorpdfstring{Why the system stays banded, and why it is much smaller}{Why the system stays banded, and why it is much smaller}}
+\subsection{\texorpdfstring{Why the system stays banded, and why it is \(K\times K\)}{Why the system stays banded, and why it is K by K}}
 
 The Gram matrix \(B^T W B\) has entries
 \begin{equation}
@@ -1023,21 +996,19 @@ The Gram matrix \(B^T W B\) has entries
 \end{equation}
 A cubic B-spline \(B_i\) overlaps only the neighbours with \(|i-j|\le 3\). If \(|i-j|>3\), the product \(B_i(n)B_j(n)\) is zero at every sample, so \((B^T W B)_{ij}=0\). For \(p=3\) the matrix \(B^T W B\) therefore has half-bandwidth \(\val{PsHalfBW}\): seven diagonals in total, a heptadiagonal matrix. Adding \(\lambda_{\mathrm{knot}} D_2^T D_2\), which is pentadiagonal, does not increase that bandwidth.
 
-The system is \(K\times K\) rather than \(N\times N\). A banded Cholesky factorisation of half-bandwidth \(p\) costs \(O(K p^2)\) flops. With \(K\sim N/h\) that is \(O(N/h)\) flops, cheaper than the already cheap \(O(N)\) sample-by-sample solve. On the realistic record with \(h=\val{PsHTwenty}\), the solve is \(35\times 35\) rather than \(640\times 640\). The design matrix \(B\) itself is sparse, with only \(p+1=4\) nonzeros per row, so forming \(B^T W B\) costs \(O(N p^2)\) and never builds a dense \(N\times K\) product in a production implementation. The scripts form the small Gram matrix densely, which is harmless at this size, and then extract the seven bands for the Cholesky solve. The banded solve and a dense solve agree to \(\val{PsPsBandErr}\) on the ordinary P-spline fit at \(L_c=\val{PsLcGood}\), \(h=\val{PsHTwenty}\).
+The system is \(K\times K\). A banded Cholesky factorisation of half-bandwidth \(p\) costs \(O(K p^2)\) flops. With \(K\sim N/h\) that is \(O(N/h)\) flops. On the realistic record with \(h=\val{PsHTwenty}\), the solve is \(\val{PsKTwenty}\times\val{PsKTwenty}\), against \(\val{PsN}\times\val{PsN}\) for the sample-by-sample system. The design matrix \(B\) itself is sparse, with only \(p+1=4\) nonzeros per row, so forming \(B^T W B\) costs \(O(N p^2)\) and never builds a dense \(N\times K\) product in a production implementation. The scripts form the small Gram matrix densely, which is harmless at this size, and then extract the seven bands for the Cholesky solve. The banded solve and a dense solve agree to \(\val{PsPsBandErr}\) on the ordinary P-spline fit at \(L_c=\val{PsLcGood}\), \(h=\val{PsHTwenty}\).
 
-\subsection{\texorpdfstring{Why coarse knot spacing \(h\) rescues \texttt{float32} by a factor of \(h^4\)}{Why coarse knot spacing h rescues float32 by a factor of h to the fourth}}
+\subsection{\texorpdfstring{Choosing the knot spacing \(h\)}{Choosing the knot spacing h}}
 
-The conditioning rescue is a units argument. The physical cutoff \(L_c\) is measured in samples. The penalty \(D_2\theta\) is measured in knots.
+The knot spacing has to be small enough that the B-spline grid can still represent real background bends. A practical ceiling is \(h\le L_c/8\) to \(L_c/10\). At \(L_c=\val{PsLcFiveHundred}\) that ceiling is about \(\val{PsHmaxFiveHundred}\) samples; at the chapter default \(L_c=\val{PsLcNinety}\) it is about \(\val{PsHmaxNinety}\) samples. A larger \(h\) also makes the \(K\times K\) system better conditioned, by the factor \(h^4\) derived in the \texttt{float32} subsection below. On a record whose background scale is tens to hundreds of samples, \(h=10\) to \(h=20\) is the usual compromise. The experiment below reports all three of \(h=10,20,40\).
 
-\subsection{\texorpdfstring{The data term scales like \(h\)}{The data term scales like h}}
+\subsection{\texorpdfstring{Matching the cutoff: \(\lambda_{\mathrm{knot}}=\lambda_{\mathrm{raw}}/h^3\)}{Matching the cutoff: lambda-knot equals lambda-raw over h cubed}}
+
+The physical cutoff \(L_c\) is measured in samples. The penalty \(D_2\theta\) is measured in knots. Matching the two units fixes \(\lambda_{\mathrm{knot}}\).
 
 Each cubic B-spline covers about four knot intervals, hence about \(4h\) samples, and the partition of unity spreads each sample across a few neighbours. The diagonal of \(B^T W B\) is therefore proportional to the number of samples under one bump, hence proportional to \(h\). On the length-\(\val{PsN}\) record the mean interior diagonal is \(\val{PsBtBdiagTen}\) at \(h=\val{PsHTen}\), \(\val{PsBtBdiagTwenty}\) at \(h=\val{PsHTwenty}\), and \(\val{PsBtBdiagForty}\) at \(h=\val{PsHForty}\): roughly half of \(h\) for this cubic basis, and linear in \(h\). The raw Whittaker data diagonal is \(1\).
 
-\subsection{\texorpdfstring{Squared curvature in knot units scales like \(h^4\)}{Squared curvature in knot units scales like h to the fourth}}
-
 A physical wavelength \(L_c\) occupies \(L_c/h\) knots. Second differences of a smooth coefficient sequence scale as the square of the step: in knot units the curvature of \(\theta\) is larger than the sample-space curvature by a factor \(h^2\). Squaring that curvature, \(\|D_2\theta\|_2^2\) scales by \(h^4\) relative to the sample-space penalty of a curve with the same physical shape.
-
-\subsection{\texorpdfstring{Balancing the two terms fixes \(\lambda_{\mathrm{knot}}\)}{Balancing the two terms fixes lambda knot}}
 
 The raw smoother balances a data diagonal of size \(1\) against a penalty of size \(\lambda_{\mathrm{raw}}\approx(L_c/2\pi)^4\). The P-spline balances a data diagonal of size \(\sim h\) against a knot penalty of size \(\lambda_{\mathrm{knot}}\) times a curvature that is larger by \(h^4\). Matching the same physical cutoff therefore requires
 \begin{equation}\label{eq:lamknot}
@@ -1055,38 +1026,70 @@ and hence
 \end{equation}
 The scripts set \(\lambda_{\mathrm{knot}}=\lambda_{\mathrm{raw}}/h^3\) by this rule. On the realistic record at \(L_c=\val{PsLcGood}\) and \(h=\val{PsHTwenty}\), that gives \(\lambda_{\mathrm{knot}}=\val{PsLamKnotTwentyNinety}\). The ordinary P-spline fit has clean-background RMSE \(\val{PsRmsePsNinety}\), against \(\val{PsRmseRawNinety}\) for the raw smoother: the scaling keeps the two smoothers in the same regime.
 
-\subsection{\texorpdfstring{The condition number drops by \(h^4\)}{The condition number drops by h to the fourth}}
+\subsection{\texorpdfstring{The \texttt{float32} payoff of the coarse grid}{The float32 payoff of the coarse grid}}\label{sec:pspexp}
 
-The raw condition number is \(\kappa_{\mathrm{raw}}\approx 1+16\lambda_{\mathrm{raw}}\). After the change of units, the P-spline matrix has a data scale \(\sim h\) and a penalty scale smaller by \(h^4\) relative to that data scale, so
+The cutoff rule \eqref{eq:Lc} says \(\lambda\approx(L_c/2\pi)^4\). The fourth power is harmless in exact arithmetic. It becomes a conditioning problem because the sample-by-sample matrix is \(A=I+\lambda D_2^T D_2\), and \(\lambda\) itself grows like \(L_c^4\).
+
+Write \(K=D_2^T D_2\). The smallest eigenvalue of \(K\) is \(0\), because a straight line has vanishing second differences. The largest eigenvalue is at most \(16\): the alternating Nyquist vector \(v=(+1,-1,+1,-1,\dots)\) is the roughest oscillation on the grid, the stencil \([1,-2,1]\) sends it to entries of absolute value \(4\), and \(\|D_2 v\|_2^2/\|v\|_2^2\approx 16\). On the length-\(\val{PsN}\) record the computed largest eigenvalue is \(\val{PsEmaxK}\). The eigenvalues of \(A=I+\lambda K\) therefore run from \(1\) up to about \(1+16\lambda\), so
+\begin{equation}\label{eq:kapparaw}
+  \kappa(A)
+  \;\approx\;
+  1+16\lambda
+  \;\approx\;
+  16\Bigl(\frac{L_c}{2\pi}\Bigr)^4.
+\end{equation}
+IEEE-754 \texttt{float32} has machine epsilon \(\epsilon_{\mathrm{mach}}=\val{PsEpsMach}\). A condition number near \(1/\epsilon_{\mathrm{mach}}=\val{PsInvEps}\) means that a relative perturbation of size \(\epsilon_{\mathrm{mach}}\) in the matrix can produce an \(O(1)\) relative change in the solution.
+
+The same fourth power shows up on the diagonal. The interior diagonal of \(K\) is \(6\), so the penalty contributes \(6\lambda\) to each interior diagonal entry of \(W+\lambda K\). At \(L_c=\val{PsLcFiveHundred}\) one has \(6\lambda=\val{PsSixLamFiveHundred}\). In \texttt{float32},
+\begin{equation}
+  \mathtt{float32}(\val{PsFthirtyTwoSixFiveHundred}+1)
+  \;=\;
+  \mathtt{float32}(\val{PsFthirtyTwoSixFiveHundred}).
+\end{equation}
+Adding a unit data weight does not change the stored diagonal. The same swallow first occurs at \(L_c=\val{PsLcSwallow}\), where \(6\lambda\) reaches \(2^{24}=\val{PsTwoTwentyFour}\). Once the data weights have disappeared, the assembled matrix is the penalty alone, which is singular on the kernel of \(D_2\), and a rounded Cholesky pivot can drop to zero or below.
+
+The coarse grid undoes that growth. After the change of units of \eqref{eq:lamknot}, the P-spline matrix has a data scale \(\sim h\) and a penalty scale smaller by \(h^4\) relative to that data scale, so
 \begin{equation}\label{eq:kappaps}
   \kappa_{\mathrm{P\text{-}spline}}
   \;\approx\;
   \frac{\kappa_{\mathrm{raw}}}{h^4}.
 \end{equation}
-The drop is the fourth power of the knot spacing. That is the same fourth power that created the trap, now running in the opposite direction.
+The drop is the fourth power of the knot spacing.
 
-\subsection{\texorpdfstring{Concrete numbers at \(L_c=500\) and \(h=20\)}{Concrete numbers at Lc = 500 and h = 20}}
+The script \texttt{ex3\_pspline.py} solves the ordinary (unweighted) smoother on the realistic record of length \(N=\val{PsN}\), for every integer cutoff \(L_c=20,\dots,600\). Four discretisations are compared: raw Whittaker, and P-splines with \(h=10,20,40\). Each system is assembled and solved twice, once in \texttt{float32} and once in \texttt{float64}, by the same banded Cholesky routine. The reported error is the relative \(\ell_2\) discrepancy \(\|b_{32}-b_{64}\|_2/\|b_{64}\|_2\).
 
-At \(L_c=\val{PsLcFiveHundred}\) the raw condition number is \(\val{PsKappaRawFiveHundred}\), already far above the \texttt{float32} ceiling. With \(h=\val{PsHTwenty}\) one has \(h^4=\val{PsHfourthTwenty}\), so the scaling estimate \eqref{eq:kappaps} predicts \(\kappa\approx\val{PsKappaEstTwenty}\). The computed P-spline condition number is \(\val{PsKappaPsTwenty}\). Both values sit comfortably below \(10^5\), with several digits of margin against \(\val{PsInvEps}\). The raw \texttt{float32} solve at this \(L_c\) has relative error \(\val{PsRelRawFiveHundred}\) against \texttt{float64}; the \texttt{float32} P-spline solve with \(h=20\) has relative error \(\val{PsRelPsTwentyFiveHundred}\).
+On this scan, the first integer \(L_c\) at which the raw \texttt{float32} relative error exceeds \(\val{PsRelHuge}\) is \(L_c=\val{PsLcFail}\). The error there is \(\val{PsRelRawFail}\). The first non-positive Cholesky pivot appears at \(L_c=\val{PsLcChol}\). At \(L_c=\val{PsLcFiveHundred}\) the raw condition number is \(\val{PsKappaRawFiveHundred}\) and the raw \texttt{float32} relative error is \(\val{PsRelRawFiveHundred}\). With \(h=\val{PsHTwenty}\) one has \(h^4=\val{PsHfourthTwenty}\), the computed P-spline condition number is \(\val{PsKappaPsTwenty}\), and the \texttt{float32} P-spline relative error is \(\val{PsRelPsTwentyFiveHundred}\).
 
-The same comparison at the other two spacings: \(h=\val{PsHTen}\) gives computed \(\kappa=\val{PsKappaPsTen}\), and \(h=\val{PsHForty}\) gives \(\kappa=\val{PsKappaPsForty}\).
+The P-spline solves stay accurate across the same range. At \(L_c=\val{PsLcFail}\) the \(h=20\) \texttt{float32} error is \(\val{PsRelPsTwentyFail}\). At \(L_c=\val{PsLcFiveHundred}\) the three P-spline errors are \(\val{PsRelPsTenFiveHundred}\) (\(h=10\)), \(\val{PsRelPsTwentyFiveHundred}\) (\(h=20\)) and \(\val{PsRelPsFortyFiveHundred}\) (\(h=40\)). No P-spline \texttt{float32} solve fails the Cholesky test.
 
-\subsection{\texorpdfstring{Choosing \(h\)}{Choosing h}}
+\begin{table}[ht]
+\centering
+\scriptsize
+\resizebox{\linewidth}{!}{\input{generated/ex3_scan.tex}}
+\caption{Raw Whittaker versus P-spline Whittaker on the realistic record. Condition numbers are computed in \texttt{float64}. Relative errors compare the \texttt{float32} banded solve with the \texttt{float64} banded solve of the same system.}
+\label{tab:psscan}
+\end{table}
 
-The knot spacing has to satisfy two inequalities at once.
-\begin{itemize}
-  \item \(h\) must be small enough that the B-spline grid can still represent real background bends. A practical ceiling is \(h\le L_c/8\) to \(L_c/10\). At \(L_c=\val{PsLcFiveHundred}\) that ceiling is about \(\val{PsHmaxFiveHundred}\) samples; at the chapter default \(L_c=\val{PsLcNinety}\) it is about \(\val{PsHmaxNinety}\) samples.
-  \item \(h\) must be large enough that \(\kappa_{\mathrm{P\text{-}spline}}\) stays comfortably below \(10^5\) in \texttt{float32}. The factor \(h^4\) makes this easy: even \(h=10\) already drops the \(L_c=500\) condition number from \(\val{PsKappaRawFiveHundred}\) to \(\val{PsKappaPsTen}\).
-\end{itemize}
-On a record whose background scale is tens to hundreds of samples, \(h=10\) to \(h=20\) is the usual compromise. The experiment below reports all three of \(h=10,20,40\).
+\Cref{fig:floatcliff} plots the condition numbers and the relative errors against \(L_c\). The raw curve climbs like \(L_c^4\) and crosses the \texttt{float32} ceiling near \(L_c=\val{PsLcOneEighty}\). The three P-spline curves stay several orders of magnitude lower. The lower panel shows the raw \texttt{float32} error rising through the huge-error cut at \(L_c=\val{PsLcFail}\), while the P-spline errors remain small through the wavelengths used in this chapter.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_float32_cliff.pdf}
+\caption{Condition number and \texttt{float32} error versus cutoff wavelength \(L_c\). Top: \(\kappa\) for raw Whittaker and for P-splines with \(h=10,20,40\). The dashed line is the \texttt{float32} ceiling \(1/\epsilon_{\mathrm{mach}}=\val{PsInvEps}\). Bottom: relative error of the \texttt{float32} banded solve against the \texttt{float64} solve. The vertical guides mark the first raw error above \(\val{PsRelHuge}\) at \(L_c=\val{PsLcFail}\), and the first raw Cholesky failure at \(L_c=\val{PsLcChol}\).}
+\label{fig:floatcliff}
+\end{figure}
+
+\begin{caution}[\texttt{float32} and large \(L_c\)]
+The ordinary Whittaker system is safe in \texttt{float64} at every \(L_c\) used in these notes. In \texttt{float32} the same system loses the data term once \(6\lambda\) exceeds \(2^{24}\). Raising \(L_c\) without changing the discretisation is a change of conditioning, as well as a change of cutoff.
+\end{caution}
 
 \subsection{Huber and Tukey IRLS with P-splines}
 
-Robust IRLS does not change. The residual is still a sample residual,
+Huber and Tukey still act on the sample residual
 \begin{equation}
   r \;=\; x - B\theta.
 \end{equation}
-Huber or Tukey weights \(w_n\) are computed from those sample residuals, exactly as in \eqref{eq:huberw} and \eqref{eq:tukeyw}. The only change is the linear solve: assemble the \(K\times K\) banded matrix \(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\), and solve \eqref{eq:psnormal} by banded Cholesky. The design matrix \(B\) is fixed for the whole iteration. It is sparse, with only \(p+1\) nonzeros per row, so each reassembly of \(B^T W B\) touches a constant number of neighbours per sample.
+The weights \(w_n\) are computed from those residuals by \eqref{eq:huberw} and \eqref{eq:tukeyw}. The linear solve is the new piece: assemble the \(K\times K\) banded matrix \(B^T W B + \lambda_{\mathrm{knot}} D_2^T D_2\), and solve \eqref{eq:psnormal} by banded Cholesky. The design matrix \(B\) is fixed for the whole iteration. It is sparse, with only \(p+1\) nonzeros per row, so each reassembly of \(B^T W B\) touches a constant number of neighbours per sample.
 
 On the realistic record, Huber P-spline IRLS with \(h=\val{PsHTwenty}\) and \(L_c=\val{PsLcGood}\) converges in \(\val{PsHuberIters}\) iterations, and the Tukey finish takes \(\val{PsTukeyIters}\) further iterations. The clean-background RMSE is \(\val{PsRmseTukey}\), and the bump pull after Tukey is \(\val{PsBumpPullT}\).
 
@@ -1118,36 +1121,6 @@ On the realistic record, Huber P-spline IRLS with \(h=\val{PsHTwenty}\) and \(L_
 
 Each solve is \(O(K p^2)=O(N/h)\). The weights live on the \(N\) samples; the linear algebra lives on the \(K\) knots.
 
-\subsection{\texorpdfstring{The \texttt{float32} versus \texttt{float64} experiment}{The float32 versus float64 experiment}}\label{sec:pspexp}
-
-The script \texttt{ex3\_pspline.py} solves the ordinary (unweighted) smoother on the realistic record of length \(N=\val{PsN}\), for every integer cutoff \(L_c=20,\dots,600\). Four discretisations are compared: raw Whittaker (\(h=1\)) and P-splines with \(h=10,20,40\). Each system is assembled and solved twice, once in \texttt{float32} and once in \texttt{float64}, by the same banded Cholesky routine. The reported error is the relative \(\ell_2\) discrepancy \(\|b_{32}-b_{64}\|_2/\|b_{64}\|_2\). A raw solve is declared failed when that error exceeds \(\val{PsRelHuge}\), or when a Cholesky pivot is non-positive.
-
-\subsection{Where raw \texttt{float32} fails, and where P-splines do not}
-
-On this scan, the first integer \(L_c\) at which the raw \texttt{float32} relative error exceeds \(\val{PsRelHuge}\) is \(L_c=\val{PsLcFail}\). The error there is \(\val{PsRelRawFail}\). At the chapter default \(L_c=\val{PsLcNinety}\) the raw \texttt{float32} error is already \(\val{PsRelRawNinety}\). At \(L_c=\val{PsLcOneEighty}\) it is \(\val{PsRelRawOneEighty}\). The first non-positive Cholesky pivot appears at \(L_c=\val{PsLcChol}\), close to the swallow threshold \(L_c=\val{PsLcSwallow}\) derived from the \texttt{float32} diagonal. After that point the raw \texttt{float32} solve either fails outright or returns a relative error of order \(1\).
-
-The P-spline solves stay accurate across the same range. At \(L_c=\val{PsLcFail}\) the \(h=20\) \texttt{float32} error is \(\val{PsRelPsTwentyFail}\). At \(L_c=\val{PsLcOneEighty}\) it is \(\val{PsRelPsTwentyOneEighty}\). At \(L_c=\val{PsLcFiveHundred}\) the three P-spline errors are \(\val{PsRelPsTenFiveHundred}\) (\(h=10\)), \(\val{PsRelPsTwentyFiveHundred}\) (\(h=20\)) and \(\val{PsRelPsFortyFiveHundred}\) (\(h=40\)). The largest \(h=20\) error on the whole scan is \(\val{PsRelPsTwentyMax}\); the largest \(h=40\) error is \(\val{PsRelPsFortyMax}\). No P-spline \texttt{float32} solve fails the Cholesky test.
-
-\begin{table}[ht]
-\centering
-\scriptsize
-\resizebox{\linewidth}{!}{\input{generated/ex3_scan.tex}}
-\caption{Raw Whittaker versus P-spline Whittaker on the realistic record. Condition numbers are computed in \texttt{float64}. Relative errors compare the \texttt{float32} banded solve with the \texttt{float64} banded solve of the same system.}
-\label{tab:psscan}
-\end{table}
-
-\Cref{fig:floatcliff} plots the condition numbers and the relative errors against \(L_c\). The raw curve crosses the \texttt{float32} ceiling near \(L_c=\val{PsLcOneEighty}\) and then climbs like \(L_c^4\). The three P-spline curves stay several orders of magnitude lower. The lower panel shows the raw \texttt{float32} error rising through the huge-error cut, while the P-spline errors remain near \(10^{-5}\)--\(10^{-7}\) through the wavelengths used in this chapter, and stay well below the raw failure even at \(L_c=500\).
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\linewidth]{figures/fig_float32_cliff.pdf}
-\caption{The \texttt{float32} power-of-4 conditioning cliff. Top: condition number \(\kappa\) versus cutoff wavelength \(L_c\) for raw Whittaker and for P-splines with \(h=10,20,40\). The dashed line is the \texttt{float32} ceiling \(1/\epsilon_{\mathrm{mach}}=\val{PsInvEps}\). Bottom: relative error of the \texttt{float32} banded solve against the \texttt{float64} solve. The vertical guide marks the first raw failure at \(L_c=\val{PsLcFail}\); the later guide marks the first raw Cholesky failure at \(L_c=\val{PsLcChol}\).}
-\label{fig:floatcliff}
-\end{figure}
-
-\begin{example}[reading the cliff]
-At \(L_c=\val{PsLcNinety}\) the raw system is still factorable in \texttt{float32}, and its relative error is already \(\val{PsRelRawNinety}\). The P-spline with \(h=20\) returns the same background as its \texttt{float64} twin to \(\val{PsRelPsTwentyNinety}\). Nothing about the statistical model has changed. The only change is the discretisation: \(K=\val{PsKTwenty}\) knot coefficients instead of \(N=\val{PsN}\) sample values, and a penalty whose units match that coarser grid.
-\end{example}
 
 \section{Practical parameter-setting checklist}\label{sec:checklist}
 
