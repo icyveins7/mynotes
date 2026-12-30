@@ -165,7 +165,7 @@ def add_fit_macros(mac, tag, bundle, bg, centres):
 
 
 def plot_comparison(path, n, x, bg, bundle, title, vlines=(), xlim=None, ylim=None,
-                    shade=None):
+                    shade=None, extra_raw=None):
     b_h, b_t = bundle['irls']['b_h'], bundle['irls']['b_t']
     fig, ax = plt.subplots(5, 1, figsize=(6.4, 7.6), sharex=True)
     rows = [
@@ -178,6 +178,8 @@ def plot_comparison(path, n, x, bg, bundle, title, vlines=(), xlim=None, ylim=No
     for i, (fit, col, ttl) in enumerate(rows):
         ax[i].plot(n, x, color='0.72', lw=0.5, label='raw $x$')
         ax[i].plot(n, bg, 'k', lw=1.0, label=r'true background $b^\star$')
+        if i == 0 and extra_raw is not None:
+            extra_raw(ax[i])
         if fit is not None:
             ax[i].plot(n, fit, col, lw=1.1, label='fit')
         if shade is not None:
@@ -192,7 +194,8 @@ def plot_comparison(path, n, x, bg, bundle, title, vlines=(), xlim=None, ylim=No
         if xlim is not None:
             ax[i].set_xlim(*xlim)
         if i == 0:
-            ax[i].legend(fontsize=6.5, loc='upper right', ncol=2)
+            ncol = 2 if extra_raw is None else 2
+            ax[i].legend(fontsize=6.5, loc='upper right', ncol=ncol)
         elif i == 1:
             ax[i].legend(fontsize=6.5, loc='upper right', ncol=3)
     ax[-1].set_xlabel('$n$')
@@ -407,6 +410,119 @@ plot_comparison(
 )
 
 # ---------------------------------------------------------------------------
+# Example B2: two overlapping Gaussian bumps
+# ---------------------------------------------------------------------------
+def gaussian_bump(n, centre, sigma, height):
+    n = np.asarray(n, float)
+    return float(height) * np.exp(-0.5 * ((n - float(centre)) / float(sigma)) ** 2)
+
+
+def half_height_span(anom, peak):
+    idx = np.where(np.asarray(anom) >= 0.5 * float(peak))[0]
+    return int(idx[-1] - idx[0] + 1), int(idx[0]), int(idx[-1])
+
+
+rng = np.random.default_rng(4)
+noise_g = rng.normal(0.0, SIGMA, size=N)
+Sg, Ag, sepg = 6.0, 1.20, 16
+cg1 = 210
+cg2 = cg1 + sepg
+g1 = gaussian_bump(n, cg1, Sg, Ag)
+g2 = gaussian_bump(n, cg2, Sg, Ag)
+anom_g = g1 + g2
+Wg, g_lo, g_hi = half_height_span(g1, Ag)
+Wfused, f_lo, f_hi = half_height_span(anom_g, Ag)
+xg = bg_ex2 + noise_g + anom_g
+bun_g = fit_bundle(xg, bg_ex2, Wg)
+# isolated bump of the same shape, same noise, as a control for the one-bump window
+x_iso = bg_ex2 + noise_g + g1
+med_iso = running_median(x_iso, bun_g['Lrule'])
+# fused-pair window: same half-height rule applied to the sum
+Lfused = practical_length(Wfused)
+med_fused = running_median(xg, Lfused)
+avg_fused = moving_average(xg, Lfused)
+cmid = (cg1 + cg2) // 2
+half_cont = Sg * np.sqrt(2.0 * np.log(2.0))
+dist_mid = abs(cmid - cg1)
+one_at_7 = float(gaussian_bump(cg1 + 7, cg1, Sg, Ag))
+one_at_8 = float(gaussian_bump(cg1 + 8, cg1, Sg, Ag))
+one_at_mid = float(gaussian_bump(cmid, cg1, Sg, Ag))
+mac.add('ChpBumpS', r(Sg, 0))
+mac.add('ChpBumpA', r(Ag, 2))
+mac.add('ChpBumpHalfHt', r(0.5 * Ag, 2))
+mac.add('ChpBumpSep', str(sepg))
+mac.add('ChpBumpCOne', str(cg1))
+mac.add('ChpBumpCTwo', str(cg2))
+mac.add('ChpBumpMid', str(cmid))
+mac.add('ChpBumpW', str(Wg))
+mac.add('ChpBumpLo', str(g_lo))
+mac.add('ChpBumpHi', str(g_hi))
+mac.add('ChpBumpFusedW', str(Wfused))
+mac.add('ChpBumpFusedLo', str(f_lo))
+mac.add('ChpBumpFusedHi', str(f_hi))
+mac.add('ChpBumpTwoW', str(2 * Wg + 1))
+mac.add('ChpBumpFusedTwoW', str(2 * Wfused + 1))
+mac.add('ChpBumpSqrtTwoLnTwo', r(np.sqrt(2.0 * np.log(2.0)), 4))
+mac.add('ChpBumpContHalf', r(half_cont, 3))
+mac.add('ChpBumpAtSeven', r(one_at_7, 3))
+mac.add('ChpBumpAtEight', r(one_at_8, 3))
+mac.add('ChpBumpDistMid', str(dist_mid))
+mac.add('ChpBumpOneMid', r(one_at_mid, 3))
+mac.add('ChpBumpSumMid', r(anom_g[cmid], 3))
+mac.add('ChpBumpNoiselessMid', r(bg_ex2[cmid] + anom_g[cmid], 3))
+mac.add('ChpBumpSumCOne', r(anom_g[cg1], 3))
+mac.add('ChpBumpSumCTwo', r(anom_g[cg2], 3))
+mac.add('ChpBumpPeakOne', str(int((cg1 - 5) + np.argmax(anom_g[cg1 - 5:cg1 + 6]))))
+mac.add('ChpBumpPeakTwo', str(int((cg2 - 5) + np.argmax(anom_g[cg2 - 5:cg2 + 6]))))
+mac.add('ChpBumpPeakHt', r(float(np.max(anom_g[cg1 - 5:cg1 + 6])), 3))
+add_fit_macros(mac, 'Bump', bun_g, bg_ex2, [cg1, cg2])
+mac.add('ChpBumpPullMedRuleMid', r(bun_g['bm_rule'][cmid] - bg_ex2[cmid], 3))
+mac.add('ChpBumpPullAvgRuleMid', r(bun_g['ba_rule'][cmid] - bg_ex2[cmid], 3))
+mac.add('ChpBumpPullHuberMid', r(bun_g['irls']['b_h'][cmid] - bg_ex2[cmid], 3))
+mac.add('ChpBumpPullTukeyMid', r(bun_g['irls']['b_t'][cmid] - bg_ex2[cmid], 3))
+mac.add('ChpBumpBgMid', r(bg_ex2[cmid], 3))
+L_rule_g = bun_g['Lrule']
+half_rule_g = L_rule_g // 2
+win_g = slice(cg1 - half_rule_g, cg1 + half_rule_g + 1)
+n_half_win = int(np.sum(anom_g[win_g] >= 0.5 * Ag))
+mac.add('ChpBumpAnomInWin', str(n_half_win))
+mac.add('ChpBumpWinLen', str(L_rule_g))
+mac.add('ChpBumpHalfWin', str(half_rule_g + 1))
+mac.add('ChpBumpIsoRmseMed', r(rmse(med_iso, bg_ex2), 4))
+mac.add('ChpBumpIsoPullMed', r(med_iso[cg1] - bg_ex2[cg1], 3))
+mac.add('ChpBumpFusedL', str(Lfused))
+mac.add('ChpBumpFusedRmseMed', r(rmse(med_fused, bg_ex2), 4))
+mac.add('ChpBumpFusedRmseAvg', r(rmse(avg_fused, bg_ex2), 4))
+mac.add('ChpBumpFusedPullMed1', r(med_fused[cg1] - bg_ex2[cg1], 3))
+mac.add('ChpBumpFusedPullMed2', r(med_fused[cg2] - bg_ex2[cg2], 3))
+mac.add('ChpBumpFusedPullMedMid', r(med_fused[cmid] - bg_ex2[cmid], 3))
+mac.add('ChpBumpFusedPullAvg1', r(avg_fused[cg1] - bg_ex2[cg1], 3))
+half_fused = Lfused // 2
+win_f = slice(cg1 - half_fused, cg1 + half_fused + 1)
+mac.add('ChpBumpFusedAnomInWin', str(int(np.sum(anom_g[win_f] >= 0.5 * Ag))))
+mac.add('ChpBumpFusedHalfWin', str(half_fused + 1))
+mac.add('ChpBumpBgOne', r(bg_ex2[cg1], 3))
+mac.add('ChpBumpBgTwo', r(bg_ex2[cg2], 3))
+
+
+def draw_individual_bumps(ax):
+    ax.plot(n, bg_ex2 + g1, color='0.30', lw=0.85, ls='--',
+            label='first bump')
+    ax.plot(n, bg_ex2 + g2, color='0.45', lw=0.85, ls=':',
+            label='second bump')
+
+
+plot_comparison(
+    f'{FIG}/fig_cheap_bumps.pdf', n, xg, bg_ex2, bun_g,
+    title='',
+    vlines=(cg1, cmid, cg2),
+    shade=[(g_lo, g_hi), (half_height_span(g2, Ag)[1], half_height_span(g2, Ag)[2])],
+    xlim=(150, 290),
+    ylim=(1.4, 4.8),
+    extra_raw=draw_individual_bumps,
+)
+
+# ---------------------------------------------------------------------------
 # Example C: steep slope, anomaly near the left edge
 # ---------------------------------------------------------------------------
 rng = np.random.default_rng(5)
@@ -573,6 +689,7 @@ rows = [
     '\\midrule',
     summary_row('curved trough', bun_a),
     summary_row('two nearby plateaus', bun_b),
+    summary_row('two overlapping bumps', bun_g),
     summary_row('slope and edge', bun_c),
     summary_row('wide plateau', bun_d),
     summary_row('isolated spike', bun_f),
@@ -610,10 +727,15 @@ def report(name, bun):
 
 report('curved', bun_a)
 report('cluster', bun_b)
+report('bumps', bun_g)
 report('edge', bun_c)
 report('wide', bun_d)
 report('fair', bun_f)
 print('trough', trough, 'bg', bg_ex2[trough])
 print('cluster span', span, 'anom in practical window at c1', n_anom_win,
       'centres', c1, c2)
+print('bumps W/fusedW', Wg, Wfused, 'valley', anom_g[cmid],
+      'half-height in practical window', n_half_win,
+      'fused L/RMSE', Lfused, rmse(med_fused, bg_ex2),
+      'isolated med RMSE/pull', rmse(med_iso, bg_ex2), med_iso[cg1] - bg_ex2[cg1])
 print('line edge bias med/avg', med_line[0] - bg_line[0], avg_line[0] - bg_line[0])
